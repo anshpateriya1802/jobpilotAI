@@ -4,20 +4,21 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.api.v1.router import api_router
 from backend.core.config import settings
 from backend.core.logging import setup_logging, get_logger
 from backend.core.exceptions import JobPilotError
+from backend.db.session import engine
 
 logger = get_logger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup logic
     setup_logging()
     logger.info("Starting JobPilot AI API", version=settings.VERSION, environment=settings.ENVIRONMENT)
     yield
-    # Shutdown logic
+    await engine.dispose()
     logger.info("Shutting down JobPilot AI API")
 
 
@@ -55,6 +56,9 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"message": "An unexpected error occurred. Please contact support.", "detail": str(exc)},
     )
+
+
+app.include_router(api_router, prefix=settings.API_V1_STR)
 
 
 @app.get("/health", tags=["Infrastructure"])

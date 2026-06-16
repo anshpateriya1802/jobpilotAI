@@ -18,3 +18,20 @@
 - Scaffolded the main FastAPI application with health check and CORS support.
 - Added foundational backend dependencies in `requirements.txt`.
 - Added basic integration tests for API sanity.
+
+## Phase 3: Database Layer + Auth Module
+- `backend/db/session.py`: Async SQLAlchemy engine + session factory (asyncpg, pool_size=10).
+- `backend/db/dependencies.py`: FastAPI `get_db` dependency with transaction management.
+- `backend/core/security.py`: Password hashing (bcrypt via passlib), JWT access + refresh token creation/decoding.
+- `backend/models/user.py`: `User` SQLAlchemy model with UUID PK, role enum, audit + version mixins.
+- `backend/schemas/user.py`: Pydantic v2 schemas — UserCreate, UserResponse, TokenResponse, LoginRequest, RefreshRequest.
+- `backend/repositories/user.py`: `UserRepository` extending `BaseRepository` with email-lookup methods.
+- `backend/services/auth.py`: `AuthService` — register, login, refresh token, get_current_user.
+- `backend/api/v1/dependencies.py`: FastAPI DI wiring — `get_db` → repo → service → `get_current_user`.
+- `backend/api/v1/routes/auth.py`: Auth routes — POST /register, POST /login, POST /refresh, GET /me.
+- `backend/api/v1/router.py`: Central v1 router; mounted at `/api/v1` in `main.py`.
+- `alembic/` + `alembic.ini`: Async Alembic setup for migrations.
+- `alembic/versions/0001_create_users_table.py`: Initial migration — users table + userrole enum.
+- `docker/docker-compose.yml`: PostgreSQL (pgvector/pg16) + Redis + API service with healthchecks.
+- `docker/Dockerfile`: Python 3.13-slim image for the API.
+- `.env.example`: Environment variable template.
