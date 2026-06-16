@@ -7,3 +7,14 @@
 - Created `README.md` with project overview, tech stack, and roadmap.
 - Created `docs/ARCHITECTURE.md` detailing the system design, tech stack, and clean architecture principles.
 - Established progress tracking file `update.txt`.
+
+## Phase 2: Architecture
+- Established backend directory structure for Clean Architecture.
+- Implemented robust configuration management using Pydantic Settings.
+- Implemented structured JSON logging with `structlog`.
+- Defined base domain exceptions and global exception handlers.
+- Created base SQL models and mixins (UUID, Audit, Version) for SQLAlchemy.
+- Implemented `BaseRepository` and `BaseService` to enforce clean architecture patterns.
+- Scaffolded the main FastAPI application with health check and CORS support.
+- Added foundational backend dependencies in `requirements.txt`.
+- Added basic integration tests for API sanity.
