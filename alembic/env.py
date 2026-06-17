@@ -8,7 +8,9 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from backend.core.config import settings
 from backend.models.base import Base
-import backend.models.user  # noqa: F401 — register models
+import backend.models.user  # noqa: F401
+import backend.models.job  # noqa: F401
+import backend.models.application  # noqa: F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)

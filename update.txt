@@ -35,3 +35,26 @@
 - `docker/docker-compose.yml`: PostgreSQL (pgvector/pg16) + Redis + API service with healthchecks.
 - `docker/Dockerfile`: Python 3.13-slim image for the API.
 - `.env.example`: Environment variable template.
+
+## Phase 4: Job Domain + Scraper Engine + AI Engine + Celery Workers
+- `backend/models/job.py`: `Job` model — title, company, location, salary, source enum, skills (ARRAY), raw_data (JSONB).
+- `backend/models/application.py`: `Application` model — FK to User+Job, status pipeline enum, match_score, cover_letter.
+- `backend/schemas/job.py` + `schemas/application.py`: Pydantic v2 schemas with list response wrappers.
+- `backend/repositories/job.py`: `JobRepository` — search with filters (query/company/location/remote), dedup by source_url/source_id.
+- `backend/repositories/application.py`: `ApplicationRepository` — list by user with eager job load, dedup check.
+- `backend/services/job.py`: `JobService` — CRUD + `upsert_from_scrape` (idempotent ingest).
+- `backend/services/application.py`: `ApplicationService` — CRUD with ownership enforcement (403), conflict detection (409).
+- `backend/api/v1/routes/jobs.py`: REST routes GET/POST/PATCH/DELETE + paginated search.
+- `backend/api/v1/routes/applications.py`: REST routes with auth-gated ownership.
+- `backend/scraper/base.py`: `BaseProvider` ABC + `ScrapeConfig` + `ScrapeResult` dataclasses.
+- `backend/scraper/registry.py`: Provider registry with `@register` decorator pattern.
+- `backend/ai/base.py`: `BaseAIProvider` ABC + `CompletionRequest`/`CompletionResponse` dataclasses.
+- `backend/ai/providers/openai_provider.py`: OpenAI async provider (lazy import, health check).
+- `backend/ai/providers/anthropic_provider.py`: Anthropic async provider (system message split, lazy import).
+- `backend/ai/registry.py`: Auto-detect provider from env keys with explicit override.
+- `backend/workers/celery_app.py`: Celery app config — 2 queues (scraping, ai), task routing.
+- `backend/workers/tasks/scraping.py`: `scrape_jobs` task — scrape → upsert loop, retry logic.
+- `backend/workers/tasks/ai_parsing.py`: `parse_job` + `compute_match_score` tasks with JSON extraction.
+- `alembic/versions/0002_create_jobs_and_applications.py`: Migration for jobs + applications tables + all enums.
+- `docker/docker-compose.yml`: Added worker_scraping, worker_ai (separate queues), flower monitoring (port 5555).
+- `backend/requirements.txt`: Added playwright, openai, anthropic, flower.

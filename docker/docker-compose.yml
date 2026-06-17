@@ -56,6 +56,66 @@ services:
     volumes:
       - ..:/app
 
+  worker_scraping:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: jobpilot_worker_scraping
+    restart: unless-stopped
+    command: celery -A backend.workers.celery_app worker -Q scraping -c 2 -l info
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_SERVER: postgres
+      REDIS_HOST: redis
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+
+  worker_ai:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: jobpilot_worker_ai
+    restart: unless-stopped
+    command: celery -A backend.workers.celery_app worker -Q ai -c 4 -l info
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_SERVER: postgres
+      REDIS_HOST: redis
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ..:/app
+
+  flower:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: jobpilot_flower
+    restart: unless-stopped
+    command: celery -A backend.workers.celery_app flower --port=5555
+    env_file:
+      - ../.env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+    ports:
+      - "5555:5555"
+    depends_on:
+      - redis
+
 volumes:
   postgres_data:
   redis_data:

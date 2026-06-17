@@ -1,0 +1,62 @@
+{
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/core/config.py": {
+    "mtime": 1781618005.9064417,
+    "ast_hash": "2a47b9238f352130c7ca837cc5abc5a9",
+    "semantic_hash": "2a47b9238f352130c7ca837cc5abc5a9"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/core/exceptions.py": {
+    "mtime": 1781618021.0807939,
+    "ast_hash": "5dc5a2b7e220c1ff0ea19547cf63f1f8",
+    "semantic_hash": "5dc5a2b7e220c1ff0ea19547cf63f1f8"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/core/logging.py": {
+    "mtime": 1781618013.803731,
+    "ast_hash": "8f05425c08e585b6d71c468a346314fb",
+    "semantic_hash": "8f05425c08e585b6d71c468a346314fb"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/main.py": {
+    "mtime": 1781618045.360176,
+    "ast_hash": "0049000be3043723127b3cd25a9d5ca2",
+    "semantic_hash": "0049000be3043723127b3cd25a9d5ca2"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/models/base.py": {
+    "mtime": 1781618027.6368868,
+    "ast_hash": "45b7efd62e2eaa0f2fbd5583634f90dc",
+    "semantic_hash": "45b7efd62e2eaa0f2fbd5583634f90dc"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/repositories/base.py": {
+    "mtime": 1781618033.478117,
+    "ast_hash": "b6549fddf2f1ada38ce70d4806629c94",
+    "semantic_hash": "b6549fddf2f1ada38ce70d4806629c94"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/services/base.py": {
+    "mtime": 1781618038.0900483,
+    "ast_hash": "b4eea568c30492b4bf6d49ee7eff28ae",
+    "semantic_hash": "b4eea568c30492b4bf6d49ee7eff28ae"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/tests/test_main.py": {
+    "mtime": 1781618050.3605673,
+    "ast_hash": "be3b396b99187c07aad49fe42e49d7b9",
+    "semantic_hash": "be3b396b99187c07aad49fe42e49d7b9"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/README.md": {
+    "mtime": 1781617833.2930994,
+    "ast_hash": "147cad72e43954f7b6f9edb50c550a36",
+    "semantic_hash": "147cad72e43954f7b6f9edb50c550a36"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/backend/requirements.txt": {
+    "mtime": 1781617995.996406,
+    "ast_hash": "6d46014239dc5e0a1f8d7125f0e6698c",
+    "semantic_hash": "6d46014239dc5e0a1f8d7125f0e6698c"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/docs/ARCHITECTURE.md": {
+    "mtime": 1781617851.189668,
+    "ast_hash": "9da195295ea9edc0601cd07c44d0a1fa",
+    "semantic_hash": "9da195295ea9edc0601cd07c44d0a1fa"
+  },
+  "/Users/anshpateriya/Documents/android_Studio/jobpilotAI/update.txt": {
+    "mtime": 1781618057.3771584,
+    "ast_hash": "85f2a0a56b14944afce27b05141102b6",
+    "semantic_hash": "85f2a0a56b14944afce27b05141102b6"
+  }
+}
