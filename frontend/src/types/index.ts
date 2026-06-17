@@ -1,0 +1,65 @@
+export interface User {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: "admin" | "user";
+  is_active: boolean;
+  is_verified: boolean;
+  created_at: string;
+}
+
+export interface Job {
+  id: string;
+  title: string;
+  company: string;
+  location: string | null;
+  description: string | null;
+  requirements: string | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  salary_currency: string;
+  source: string;
+  source_url: string | null;
+  is_remote: boolean;
+  skills_required: string[] | null;
+  status: "active" | "closed" | "expired";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Application {
+  id: string;
+  user_id: string;
+  job_id: string;
+  status: ApplicationStatus;
+  cover_letter: string | null;
+  resume_url: string | null;
+  notes: string | null;
+  match_score: number | null;
+  created_at: string;
+  updated_at: string;
+  job: Job | null;
+}
+
+export type ApplicationStatus =
+  | "saved"
+  | "applying"
+  | "applied"
+  | "screening"
+  | "interview"
+  | "offer"
+  | "rejected"
+  | "withdrawn";
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+}
