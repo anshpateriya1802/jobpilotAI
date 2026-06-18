@@ -122,6 +122,8 @@ async def add_custom_site(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[CustomJobSite]:
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
     user_repo = UserRepository(db)
     user = await user_repo.get(current_user.id)
     existing = json.loads(user.custom_job_sites or "[]")
@@ -129,6 +131,21 @@ async def add_custom_site(
         return [CustomJobSite(**s) for s in existing]
     existing.append(site.model_dump())
     await user_repo.update(user, {"custom_job_sites": json.dumps(existing)})
+
+    # Background: probe strategy so it's cached before first scrape
+    # Only for sites not already handled by jobspy/_DEDICATED_SCRAPERS
+    _KNOWN = {"linkedin", "indeed", "glassdoor", "ziprecruiter", "naukri", "internshala",
+               "zip_recruiter", "bayt", "bdjobs", "shine", "monster", "foundit"}
+    from urllib.parse import urlparse
+    domain = urlparse(site.url).netloc.lower().lstrip("www.").split(".")[0]
+    if domain not in _KNOWN:
+        async def _probe():
+            from backend.scraper.adaptive import probe_site_sync
+            loop = asyncio.get_event_loop()
+            with ThreadPoolExecutor(max_workers=1) as ex:
+                await loop.run_in_executor(ex, probe_site_sync, site.url)
+        asyncio.create_task(_probe())
+
     return [CustomJobSite(**s) for s in existing]
 
 

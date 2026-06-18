@@ -9,7 +9,7 @@ from backend.schemas.job import JobCreate
 from backend.scraper.base import BaseProvider, ScrapeConfig, ScrapeResult
 from backend.scraper.registry import register
 
-# Map domain keywords → jobspy site_name values
+# Map domain keywords → jobspy site_name values (jobspy handles these natively)
 _DOMAIN_TO_JOBSPY: dict[str, str] = {
     "linkedin": "linkedin",
     "indeed": "indeed",
@@ -17,16 +17,23 @@ _DOMAIN_TO_JOBSPY: dict[str, str] = {
     "ziprecruiter": "zip_recruiter",
     "zip_recruiter": "zip_recruiter",
     "google": "google",
+    "bayt": "bayt",
+    "bdjobs": "bdjobs",
 }
 
-# Domains handled by dedicated scrapers (not jobspy, not generic HTTP)
+# Sites jobspy can handle (excluding naukri — their API requires reCAPTCHA, use Playwright instead)
+_JOBSPY_SUPPORTED = {"linkedin", "indeed", "glassdoor", "zip_recruiter", "google", "bayt", "bdjobs"}
+
+# Domains handled by dedicated Playwright scrapers
 _DEDICATED_SCRAPERS: dict[str, str] = {
     "naukri": "naukri",
+    "internshala": "internshala",
     "shine": "shine",
     "monster": "monster",
     "foundit": "foundit",
 }
 
+# Default platforms when user makes no selection (fast, global)
 DEFAULT_SITES = ["indeed", "linkedin", "glassdoor", "zip_recruiter"]
 
 
@@ -106,6 +113,9 @@ def _row_to_job(row) -> Optional[JobCreate]:
         raw["contact_emails"] = emails
     if phones:
         raw["contact_phones"] = phones
+    # Always store origin so frontend can display it when source == OTHER
+    if site:
+        raw["scraped_from"] = site
 
     return JobCreate(
         title=title,
@@ -120,8 +130,11 @@ def _row_to_job(row) -> Optional[JobCreate]:
         salary_max=_to_int(row.get("max_amount")),
         salary_currency=_clean(row.get("currency")) or "USD",
         skills_required=skills,
-        raw_data=raw if raw else None,
+        raw_data=raw,
     )
+
+
+_NAUKRI_KEY = "naukri"
 
 
 def scrape_sync(
@@ -133,51 +146,100 @@ def scrape_sync(
     experience_level: Optional[str] = None,
     hours_old: Optional[int] = None,
     custom_site_urls: Optional[list[str]] = None,
+    selected_sites: Optional[list[str]] = None,
 ) -> list[JobCreate]:
-    """Blocking call — run in a thread executor from async context."""
+    """Blocking call — run in a thread executor from async context.
+
+    selected_sites: explicit list of platform keys to scrape.
+                    Empty/None → scrape all defaults.
+    """
     search_term = query
     if experience_level:
         search_term = f"{experience_level} {query}"
 
-    # Build site list: defaults + user's mapped custom sites (deduplicated)
     extra_jobspy, generic_urls, dedicated_scrapers = _resolve_custom_sites(custom_site_urls or [])
-    site_names = list(dict.fromkeys(DEFAULT_SITES + extra_jobspy))
 
-    kwargs: dict = dict(
-        site_name=site_names,
-        search_term=search_term,
-        location=location or "",
-        results_wanted=results_wanted,
-        hours_old=hours_old if hours_old else 720,
-        country_indeed="USA",
-    )
-    if is_remote is True:
-        kwargs["is_remote"] = True
-    if job_type:
-        kwargs["job_type"] = job_type
-
-    try:
-        df = jobspy.scrape_jobs(**kwargs)
-    except Exception:
-        return []
+    # Filter jobspy sites based on user selection
+    if selected_sites:
+        # Include any selected site that jobspy supports (not limited to DEFAULT_SITES)
+        requested_jobspy = [s for s in selected_sites if s in _JOBSPY_SUPPORTED]
+        site_names = list(dict.fromkeys(requested_jobspy + [s for s in extra_jobspy if s not in requested_jobspy]))
+    else:
+        site_names = list(dict.fromkeys(DEFAULT_SITES + extra_jobspy))
 
     jobs: list[JobCreate] = []
-    for _, row in df.iterrows():
-        job = _row_to_job(row.to_dict())
-        if job:
-            jobs.append(job)
 
-    # Dedicated scrapers (Naukri, etc.)
+    # Run jobspy only if there are jobspy-supported sites selected
+    if site_names:
+        kwargs: dict = dict(
+            site_name=site_names,
+            search_term=search_term,
+            location=location or "",
+            results_wanted=results_wanted,
+            hours_old=hours_old if hours_old else 720,
+            country_indeed="USA",
+        )
+        if is_remote is True:
+            kwargs["is_remote"] = True
+        if job_type:
+            kwargs["job_type"] = job_type
+
+        try:
+            df = jobspy.scrape_jobs(**kwargs)
+            for _, row in df.iterrows():
+                job = _row_to_job(row.to_dict())
+                if job:
+                    jobs.append(job)
+        except Exception:
+            pass
+
+    # Dispatch dedicated Playwright scrapers — respect selected_sites filter
+    # naukri + internshala both use Playwright (naukri API requires reCAPTCHA)
+    _EXPLICIT_DEDICATED = {"naukri", "internshala"}
+    ran_dedicated: set[str] = set()
+
+    # From custom URLs added by user
     for scraper_name, url in dedicated_scrapers:
-        if scraper_name == "naukri":
-            from backend.scraper.providers.naukri_provider import scrape_naukri
-            jobs.extend(scrape_naukri(query, location, results_wanted=min(results_wanted, 20)))
+        if scraper_name in ran_dedicated:
+            continue
+        if selected_sites and scraper_name not in selected_sites:
+            continue
+        ran_dedicated.add(scraper_name)
+        try:
+            jobs.extend(_run_dedicated(scraper_name, query, location, results_wanted))
+        except Exception:
+            pass
 
-    # Generic HTTP scrape for truly unsupported sites
+    # From platform chips (no custom URL needed)
+    if selected_sites:
+        for key in selected_sites:
+            if key in _EXPLICIT_DEDICATED and key not in ran_dedicated:
+                try:
+                    jobs.extend(_run_dedicated(key, query, location, results_wanted))
+                    ran_dedicated.add(key)
+                except Exception:
+                    pass
+
+    # Adaptive scrape for unsupported custom sites
     if generic_urls:
-        jobs.extend(_generic_scrape(query, generic_urls))
+        from backend.scraper.adaptive import adaptive_scrape
+        for gurl in generic_urls:
+            try:
+                jobs.extend(adaptive_scrape(gurl, query, results_wanted))
+            except Exception:
+                pass
 
     return jobs
+
+
+def _run_dedicated(name: str, query: str, location: Optional[str], results_wanted: int) -> list[JobCreate]:
+    if name == "naukri":
+        from backend.scraper.providers.naukri_provider import scrape_naukri
+        return scrape_naukri(query, location, results_wanted=min(results_wanted, 20))
+    if name == "internshala":
+        from backend.scraper.providers.internshala_provider import scrape_internshala
+        return scrape_internshala(query, location, results_wanted=min(results_wanted, 20))
+    return []
 
 
 def _generic_scrape(query: str, urls: list[str]) -> list[JobCreate]:

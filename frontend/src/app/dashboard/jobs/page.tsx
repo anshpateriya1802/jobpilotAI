@@ -45,6 +45,25 @@ const PREV_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
   offer: "interview",
 };
 
+// ── Platform definitions ──────────────────────────────────────────────────
+const PLATFORMS = [
+  { key: "linkedin",      label: "LinkedIn",      color: "bg-blue-500/10 text-blue-300 border-blue-500/25" },
+  { key: "indeed",        label: "Indeed",        color: "bg-violet-500/10 text-violet-300 border-violet-500/25" },
+  { key: "glassdoor",     label: "Glassdoor",     color: "bg-emerald-500/10 text-emerald-300 border-emerald-500/25" },
+  { key: "zip_recruiter", label: "ZipRecruiter",  color: "bg-orange-500/10 text-orange-300 border-orange-500/25" },
+  { key: "naukri",        label: "Naukri",        color: "bg-pink-500/10 text-pink-300 border-pink-500/25" },
+  { key: "internshala",   label: "Internshala",   color: "bg-teal-500/10 text-teal-300 border-teal-500/25" },
+] as const;
+
+function jobSourceLabel(job: Job): string {
+  if (job.source && job.source !== "other") {
+    return job.source.replace(/_/g, " ");
+  }
+  const from = job.raw_data?.scraped_from as string | undefined;
+  if (from) return from.replace(/_/g, " ");
+  return "other";
+}
+
 // ── Filter options ────────────────────────────────────────────────────────
 const JOB_TYPES = [
   { value: "", label: "Job type" },
@@ -231,7 +250,7 @@ function JobDetailModal({
               {job.location && <Badge variant="outline">{job.location}</Badge>}
               {job.is_remote && <Badge variant="secondary">Remote</Badge>}
               {salary && <Badge variant="outline">{salary}</Badge>}
-              <Badge variant="outline" className="capitalize">{job.source}</Badge>
+              <Badge variant="outline" className="capitalize">{jobSourceLabel(job)}</Badge>
             </div>
           </DialogHeader>
 
@@ -310,8 +329,9 @@ function JobDetailModal({
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Original Posting</p>
               <a href={job.source_url} target="_blank" rel="noopener noreferrer"
-                className="text-sm text-blue-600 underline break-all">
-                {job.source_url}
+                className="inline-flex items-center gap-1.5 text-sm text-blue-400 hover:text-blue-300 underline underline-offset-2 break-all">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                View on <span className="capitalize font-medium">{jobSourceLabel(job)}</span>
               </a>
             </div>
           )}
@@ -342,7 +362,7 @@ function JobDetailModal({
           <DialogFooter showCloseButton>
             {job.source_url && (
               <a href={job.source_url} target="_blank" rel="noopener noreferrer">
-                <Button variant="outline">View Original</Button>
+                <Button variant="outline" className="capitalize">View on {jobSourceLabel(job)}</Button>
               </a>
             )}
             {!savedAppId && (
@@ -450,7 +470,7 @@ function JobCard({ job, savedAppId, onClick }: { job: Job; savedAppId: string | 
         {job.location && <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/5 text-white/35">{job.location}</span>}
         {job.is_remote && <span className="px-2 py-0.5 rounded-lg bg-blue-500/10 border border-blue-500/15 text-blue-400">Remote</span>}
         {salary && <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/15 text-emerald-400">{salary}</span>}
-        <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/5 text-white/25 capitalize">{job.source}</span>
+        <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/5 text-white/25 capitalize">{jobSourceLabel(job)}</span>
       </div>
       {job.skills_required && job.skills_required.length > 0 && (
         <div className="flex flex-wrap gap-1">
@@ -567,6 +587,8 @@ export default function JobsPage() {
   const [activeSearch, setActiveSearch] = useState("");
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
+  const allPlatformKeys = PLATFORMS.map((p) => p.key);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
 
   const { data: customSites = [] } = useCustomSites();
   // scrapeResult holds the directly-returned jobs from the last scrape.
@@ -577,6 +599,7 @@ export default function JobsPage() {
 
   const scrape = useMutation<PaginatedResponse<Job>, Error, void>({
     mutationFn: async () => {
+      const sitesPayload = selectedPlatforms.length < allPlatformKeys.length ? selectedPlatforms : undefined;
       const { data } = await api.post("/jobs/scrape", {
         query: query.trim(),
         location: location.trim() || undefined,
@@ -585,6 +608,7 @@ export default function JobsPage() {
         job_type: jobType || undefined,
         experience_level: experienceRange || undefined,
         hours_old: hoursOld || undefined,
+        sites: sitesPayload,
       });
       return data;
     },
@@ -659,6 +683,39 @@ export default function JobsPage() {
             className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white/40 hover:text-white/60 text-sm transition-all"
           >
             Clear
+          </button>
+        )}
+      </div>
+
+      {/* Platform selector */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-white/30 text-xs font-medium tracking-wide uppercase">Platforms</span>
+        {PLATFORMS.map((p) => {
+          const on = selectedPlatforms.includes(p.key);
+          return (
+            <button
+              key={p.key}
+              onClick={() =>
+                setSelectedPlatforms((prev) =>
+                  prev.includes(p.key) ? prev.filter((k) => k !== p.key) : [...prev, p.key]
+                )
+              }
+              className={`h-7 px-3 rounded-full text-xs font-medium border transition-all ${
+                on
+                  ? p.color
+                  : "bg-white/3 text-white/20 border-white/10 hover:text-white/40"
+              }`}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+        {selectedPlatforms.length < allPlatformKeys.length && (
+          <button
+            onClick={() => setSelectedPlatforms([...allPlatformKeys])}
+            className="h-7 px-2 rounded-full text-xs text-white/30 hover:text-white/50 transition-all"
+          >
+            All
           </button>
         )}
       </div>

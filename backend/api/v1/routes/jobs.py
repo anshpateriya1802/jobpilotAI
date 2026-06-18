@@ -29,7 +29,9 @@ class ScrapeRequest(BaseModel):
     job_type: Optional[str] = None
     experience_level: Optional[str] = None
     hours_old: Optional[int] = None
-    custom_site_urls: Optional[list[str]] = None  # passed from frontend per user
+    custom_site_urls: Optional[list[str]] = None
+    # Explicit platform selection — if None/empty, scrape all defaults
+    sites: Optional[list[str]] = None
 
 
 def get_job_service(db: AsyncSession = Depends(get_db)) -> JobService:
@@ -82,7 +84,7 @@ async def scrape_jobs(
         lambda: scrape_sync(
             req.query, req.location, req.results_wanted,
             req.is_remote, req.job_type, req.experience_level,
-            req.hours_old, all_custom,
+            req.hours_old, all_custom, req.sites or [],
         ),
     )
 
