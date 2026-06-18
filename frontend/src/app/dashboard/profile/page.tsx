@@ -4,10 +4,102 @@ import { toast } from "sonner";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
+
+type ParsedResume = {
+  name: string | null;
+  emails: string[];
+  phones: string[];
+  linkedin: string | null;
+  github: string | null;
+  years_of_experience: number | null;
+  summary: string | null;
+  skills: string[];
+  experience: { title: string; company: string | null; dates: string | null; description: string | null }[];
+  education: { degree: string | null; institution: string | null; years: string[] }[];
+  projects: { name: string; description: string | null; tech: string[] }[];
+  certifications: string[];
+};
+
+function Panel({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
+        <h3 className="text-sm font-semibold text-white/70">{title}</h3>
+        {action}
+      </div>
+      <div className="p-5">{children}</div>
+    </div>
+  );
+}
+
+function FieldRow({ label, value }: { label: string; value?: string | null }) {
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-white/30 uppercase tracking-wide">{label}</p>
+      <p className={value ? "text-sm text-white/80 font-medium" : "text-sm text-white/20 italic"}>
+        {value ?? "Not found"}
+      </p>
+    </div>
+  );
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-xs font-semibold text-white/30 uppercase tracking-widest mb-3">{children}</p>
+  );
+}
+
+function SkillChip({ label }: { label: string }) {
+  return (
+    <span className="text-xs px-2.5 py-1 rounded-lg bg-violet-500/10 border border-violet-500/20 text-violet-300 font-medium">
+      {label}
+    </span>
+  );
+}
+
+function TechChip({ label }: { label: string }) {
+  return (
+    <span className="text-xs px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-500/15 text-indigo-300">
+      {label}
+    </span>
+  );
+}
+
+function InputField({
+  label,
+  value,
+  onChange,
+  placeholder,
+  type = "text",
+  min,
+  max,
+  required,
+}: {
+  label: string;
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  placeholder?: string;
+  type?: string;
+  min?: string;
+  max?: string;
+  required?: boolean;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-xs font-medium text-white/50 uppercase tracking-wide">{label}{required && <span className="text-violet-400 ml-0.5">*</span>}</label>
+      <input
+        type={type}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        min={min}
+        max={max}
+        required={required}
+        className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white/80 placeholder-white/15 focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all text-sm"
+      />
+    </div>
+  );
+}
 
 export default function ProfilePage() {
   const { user, fetchMe } = useAuthStore();
@@ -26,20 +118,7 @@ export default function ProfilePage() {
   const [showRaw, setShowRaw] = useState(false);
 
   const { data: parsedData, refetch: refetchParsed } = useQuery<{
-    parsed: {
-      name: string | null;
-      emails: string[];
-      phones: string[];
-      linkedin: string | null;
-      github: string | null;
-      years_of_experience: number | null;
-      summary: string | null;
-      skills: string[];
-      experience: { title: string; company: string | null; dates: string | null; description: string | null }[];
-      education: { degree: string | null; institution: string | null; years: string[] }[];
-      projects: { name: string; description: string | null; tech: string[] }[];
-      certifications: string[];
-    };
+    parsed: ParsedResume;
     raw_text_preview: string;
   }>({
     queryKey: ["resume-parsed"],
@@ -75,7 +154,7 @@ export default function ProfilePage() {
       await fetchMe();
       toast.success("Profile saved");
     } catch (err: any) {
-      toast.error(err?.response?.data?.detail || err?.response?.data?.message || "Failed to save profile");
+      toast.error(err?.response?.data?.detail || "Failed to save profile");
     } finally {
       setSaving(false);
     }
@@ -85,10 +164,7 @@ export default function ProfilePage() {
     mutationFn: async (file: File) => {
       const fd = new FormData();
       fd.append("file", file);
-      // Don't set Content-Type manually — axios auto-sets multipart/form-data with boundary
-      const { data } = await api.post("/auth/resume", fd, {
-        headers: { "Content-Type": undefined },
-      });
+      const { data } = await api.post("/auth/resume", fd);
       return data;
     },
     onSuccess: async () => {
@@ -96,96 +172,71 @@ export default function ProfilePage() {
       setResumeFile(null);
       if (fileRef.current) fileRef.current.value = "";
       refetchParsed();
-      toast.success("Resume uploaded and parsed successfully");
+      toast.success("Resume uploaded and parsed");
     },
     onError: (e: any) => toast.error(e?.response?.data?.detail || "Upload failed"),
   });
 
   return (
-    <div className="max-w-xl space-y-6">
-      <h2 className="text-2xl font-bold">Profile</h2>
-      <p className="text-sm text-muted-foreground">
-        Complete your profile to enable Auto Apply. Phone number is required.
-      </p>
+    <div className="max-w-2xl space-y-6">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-bold text-white">Profile</h1>
+        <p className="text-white/30 text-sm mt-1">Complete your profile to enable Auto Apply</p>
+      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Basic Info</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSave} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <Label>Full name</Label>
-                <Input value={form.full_name} onChange={setField("full_name")} />
-              </div>
-              <div className="space-y-1">
-                <Label>Phone *</Label>
-                <Input value={form.phone} onChange={setField("phone")} placeholder="+1 555 000 0000" />
-              </div>
-            </div>
+      {/* Basic info */}
+      <Panel title="Basic Info">
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <InputField label="Full name" value={form.full_name} onChange={setField("full_name")} placeholder="John Doe" />
+            <InputField label="Phone" value={form.phone} onChange={setField("phone")} placeholder="+1 555 000 0000" required />
+          </div>
+          <InputField label="Headline" value={form.headline} onChange={setField("headline")} placeholder="Senior Frontend Engineer" />
+          <div className="grid grid-cols-2 gap-4">
+            <InputField label="Location" value={form.location} onChange={setField("location")} placeholder="San Francisco, CA" />
+            <InputField label="Years of experience" type="number" min="0" max="50" value={form.years_of_experience} onChange={setField("years_of_experience")} />
+          </div>
+          <InputField label="LinkedIn URL" value={form.linkedin_url} onChange={setField("linkedin_url")} placeholder="https://linkedin.com/in/you" />
 
-            <div className="space-y-1">
-              <Label>Headline</Label>
-              <Input value={form.headline} onChange={setField("headline")} placeholder="Senior Frontend Engineer" />
-            </div>
+          <div className="pt-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-sm transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50"
+            >
+              {saving ? (
+                <span className="flex items-center gap-2">
+                  <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  Saving…
+                </span>
+              ) : "Save profile"}
+            </button>
+          </div>
+        </form>
+      </Panel>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <Label>Location</Label>
-                <Input value={form.location} onChange={setField("location")} placeholder="San Francisco, CA" />
-              </div>
-              <div className="space-y-1">
-                <Label>Years of experience</Label>
-                <Input
-                  type="number"
-                  min="0"
-                  max="50"
-                  value={form.years_of_experience}
-                  onChange={setField("years_of_experience")}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label>LinkedIn URL</Label>
-              <Input
-                value={form.linkedin_url}
-                onChange={setField("linkedin_url")}
-                placeholder="https://linkedin.com/in/yourprofile"
-              />
-            </div>
-
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Save profile"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Resume</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      {/* Resume */}
+      <Panel title="Resume">
+        <div className="space-y-4">
           {user?.has_resume && (
-            <div className="flex items-center gap-3 p-3 bg-green-50 dark:bg-green-950 rounded border border-green-200 dark:border-green-800">
-              <span className="text-green-600 text-xl">✓</span>
-              <div className="flex-1">
-                <p className="text-sm font-medium text-green-800 dark:text-green-200">Resume uploaded</p>
-                <p className="text-xs text-green-600 dark:text-green-400">
-                  Parsed and ready for auto-apply
-                </p>
+            <div className="flex items-center gap-3 p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/15">
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-400 shrink-0">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              </div>
+              <div>
+                <p className="text-sm font-medium text-emerald-300">Resume uploaded</p>
+                <p className="text-xs text-emerald-400/60">Parsed and ready for auto-apply</p>
               </div>
             </div>
           )}
 
           <div className="space-y-2">
-            <Label>{user?.has_resume ? "Replace resume" : "Upload resume"}</Label>
-            <p className="text-xs text-muted-foreground">
-              PDF or DOCX — parsed automatically to fill application forms.
-            </p>
-            <div className="flex items-center gap-2">
+            <label className="text-xs font-medium text-white/50 uppercase tracking-wide">
+              {user?.has_resume ? "Replace resume" : "Upload resume"}
+            </label>
+            <p className="text-xs text-white/25">PDF or DOCX — parsed automatically to fill application forms</p>
+            <div className="flex items-center gap-3">
               <input
                 ref={fileRef}
                 type="file"
@@ -193,55 +244,61 @@ export default function ProfilePage() {
                 onChange={(e) => setResumeFile(e.target.files?.[0] ?? null)}
                 className="hidden"
               />
-              <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-white/60 hover:text-white/80 hover:bg-white/8 text-sm font-medium transition-all"
+              >
                 Choose file
-              </Button>
+              </button>
               {resumeFile && (
-                <span className="text-sm text-muted-foreground truncate max-w-[200px]">
-                  {resumeFile.name}
-                </span>
+                <span className="text-sm text-white/40 truncate max-w-[200px]">{resumeFile.name}</span>
               )}
             </div>
             {resumeFile && (
-              <Button
+              <button
                 type="button"
                 onClick={() => uploadResume.mutate(resumeFile)}
                 disabled={uploadResume.isPending}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-sm transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50"
               >
-                {uploadResume.isPending ? "Uploading…" : "Upload Resume"}
-              </Button>
+                {uploadResume.isPending ? (
+                  <span className="flex items-center gap-2">
+                    <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Uploading…
+                  </span>
+                ) : "Upload Resume"}
+              </button>
             )}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </Panel>
 
       {/* Parsed resume data */}
       {user?.has_resume && parsedData && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center justify-between">
-              <span>Extracted from Resume</span>
-              <button
-                type="button"
-                onClick={() => setShowRaw((v) => !v)}
-                className="text-xs text-muted-foreground underline font-normal"
-              >
-                {showRaw ? "Hide raw text" : "Show raw text"}
-              </button>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-5">
-
+        <Panel
+          title="Extracted from Resume"
+          action={
+            <button
+              type="button"
+              onClick={() => setShowRaw((v) => !v)}
+              className="text-xs text-white/30 hover:text-violet-400 transition-colors"
+            >
+              {showRaw ? "Hide raw" : "Show raw text"}
+            </button>
+          }
+        >
+          <div className="space-y-6">
             {/* Contact */}
             <div>
-              <SectionLabel>Contact Info</SectionLabel>
-              <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
-                <Row label="Name" value={parsedData.parsed.name} />
-                <Row label="Years exp." value={parsedData.parsed.years_of_experience != null ? String(parsedData.parsed.years_of_experience) : null} />
-                <Row label="Emails" value={parsedData.parsed.emails.join(", ") || null} />
-                <Row label="Phones" value={parsedData.parsed.phones.join(", ") || null} />
-                <Row label="LinkedIn" value={parsedData.parsed.linkedin} />
-                <Row label="GitHub" value={parsedData.parsed.github} />
+              <SectionLabel>Contact</SectionLabel>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+                <FieldRow label="Name" value={parsedData.parsed.name} />
+                <FieldRow label="Years exp." value={parsedData.parsed.years_of_experience != null ? String(parsedData.parsed.years_of_experience) : null} />
+                <FieldRow label="Emails" value={parsedData.parsed.emails.join(", ") || null} />
+                <FieldRow label="Phones" value={parsedData.parsed.phones.join(", ") || null} />
+                <FieldRow label="LinkedIn" value={parsedData.parsed.linkedin} />
+                <FieldRow label="GitHub" value={parsedData.parsed.github} />
               </div>
             </div>
 
@@ -249,7 +306,7 @@ export default function ProfilePage() {
             {parsedData.parsed.summary && (
               <div>
                 <SectionLabel>Summary</SectionLabel>
-                <p className="text-sm text-muted-foreground whitespace-pre-line">{parsedData.parsed.summary}</p>
+                <p className="text-sm text-white/50 whitespace-pre-line leading-relaxed">{parsedData.parsed.summary}</p>
               </div>
             )}
 
@@ -257,10 +314,8 @@ export default function ProfilePage() {
             {parsedData.parsed.skills.length > 0 && (
               <div>
                 <SectionLabel>Skills ({parsedData.parsed.skills.length} detected)</SectionLabel>
-                <div className="flex flex-wrap gap-1">
-                  {parsedData.parsed.skills.map((s) => (
-                    <span key={s} className="text-xs bg-muted px-2 py-0.5 rounded-full">{s}</span>
-                  ))}
+                <div className="flex flex-wrap gap-1.5">
+                  {parsedData.parsed.skills.map((s) => <SkillChip key={s} label={s} />)}
                 </div>
               </div>
             )}
@@ -269,16 +324,16 @@ export default function ProfilePage() {
             {parsedData.parsed.experience.length > 0 && (
               <div>
                 <SectionLabel>Work Experience ({parsedData.parsed.experience.length})</SectionLabel>
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {parsedData.parsed.experience.map((e, i) => (
-                    <div key={i} className="border-l-2 border-muted pl-3 space-y-0.5">
-                      <p className="text-sm font-medium">{e.title}</p>
-                      <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        {e.company && <span>{e.company}</span>}
-                        {e.dates && <span className="text-muted-foreground/70">{e.dates}</span>}
+                    <div key={i} className="border-l-2 border-violet-500/20 pl-4 space-y-1">
+                      <p className="text-sm font-semibold text-white/80">{e.title}</p>
+                      <div className="flex flex-wrap gap-2 text-xs">
+                        {e.company && <span className="text-white/40">{e.company}</span>}
+                        {e.dates && <span className="text-white/25">{e.dates}</span>}
                       </div>
                       {e.description && (
-                        <p className="text-xs text-muted-foreground line-clamp-3">{e.description}</p>
+                        <p className="text-xs text-white/30 line-clamp-3 leading-relaxed">{e.description}</p>
                       )}
                     </div>
                   ))}
@@ -290,14 +345,12 @@ export default function ProfilePage() {
             {parsedData.parsed.education.length > 0 && (
               <div>
                 <SectionLabel>Education</SectionLabel>
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {parsedData.parsed.education.map((e, i) => (
-                    <div key={i} className="border-l-2 border-muted pl-3 space-y-0.5">
-                      {e.degree && <p className="text-sm font-medium">{e.degree}</p>}
-                      {e.institution && <p className="text-xs text-muted-foreground">{e.institution}</p>}
-                      {e.years.length > 0 && (
-                        <p className="text-xs text-muted-foreground/70">{e.years.join(" – ")}</p>
-                      )}
+                    <div key={i} className="border-l-2 border-indigo-500/20 pl-4 space-y-0.5">
+                      {e.degree && <p className="text-sm font-medium text-white/80">{e.degree}</p>}
+                      {e.institution && <p className="text-xs text-white/40">{e.institution}</p>}
+                      {e.years.length > 0 && <p className="text-xs text-white/25">{e.years.join(" – ")}</p>}
                     </div>
                   ))}
                 </div>
@@ -308,18 +361,16 @@ export default function ProfilePage() {
             {parsedData.parsed.projects.length > 0 && (
               <div>
                 <SectionLabel>Projects ({parsedData.parsed.projects.length})</SectionLabel>
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {parsedData.parsed.projects.map((p, i) => (
-                    <div key={i} className="border-l-2 border-muted pl-3 space-y-1">
-                      <p className="text-sm font-medium">{p.name}</p>
+                    <div key={i} className="border-l-2 border-emerald-500/20 pl-4 space-y-2">
+                      <p className="text-sm font-semibold text-white/80">{p.name}</p>
                       {p.description && (
-                        <p className="text-xs text-muted-foreground line-clamp-2">{p.description}</p>
+                        <p className="text-xs text-white/35 line-clamp-2 leading-relaxed">{p.description}</p>
                       )}
                       {p.tech.length > 0 && (
                         <div className="flex flex-wrap gap-1">
-                          {p.tech.map((t) => (
-                            <span key={t} className="text-xs bg-muted px-1.5 py-0.5 rounded">{t}</span>
-                          ))}
+                          {p.tech.map((t) => <TechChip key={t} label={t} />)}
                         </div>
                       )}
                     </div>
@@ -332,10 +383,10 @@ export default function ProfilePage() {
             {parsedData.parsed.certifications.length > 0 && (
               <div>
                 <SectionLabel>Certifications</SectionLabel>
-                <ul className="space-y-1">
+                <ul className="space-y-1.5">
                   {parsedData.parsed.certifications.map((c, i) => (
-                    <li key={i} className="text-sm text-muted-foreground flex gap-2">
-                      <span className="text-muted-foreground/50">•</span>{c}
+                    <li key={i} className="flex items-start gap-2 text-sm text-white/50">
+                      <span className="text-violet-400/50 mt-0.5">•</span>{c}
                     </li>
                   ))}
                 </ul>
@@ -345,43 +396,26 @@ export default function ProfilePage() {
             {/* Raw text */}
             {showRaw && (
               <div>
-                <SectionLabel>Raw text preview (first 800 chars)</SectionLabel>
-                <pre className="text-xs bg-muted p-3 rounded whitespace-pre-wrap font-mono leading-relaxed overflow-auto max-h-60">
+                <SectionLabel>Raw text (first 800 chars)</SectionLabel>
+                <pre className="text-xs bg-white/[0.03] border border-white/5 p-4 rounded-xl whitespace-pre-wrap font-mono leading-relaxed overflow-auto max-h-60 text-white/35">
                   {parsedData.raw_text_preview}
                 </pre>
               </div>
             )}
 
-            <p className="text-xs text-muted-foreground">
-              Upload again to re-parse if anything looks wrong.
-            </p>
-          </CardContent>
-        </Card>
+            <p className="text-xs text-white/20">Upload again to re-parse if anything looks wrong.</p>
+          </div>
+        </Panel>
       )}
 
-      <div className="text-xs text-muted-foreground space-y-1">
-        <p><strong>Email:</strong> {user?.email}</p>
-        <p><strong>Account created:</strong> {user?.created_at ? new Date(user.created_at).toLocaleDateString() : "—"}</p>
+      {/* Account info */}
+      <div className="px-1 space-y-1">
+        <p className="text-xs text-white/20"><span className="text-white/30">Email:</span> {user?.email}</p>
+        <p className="text-xs text-white/20">
+          <span className="text-white/30">Member since:</span>{" "}
+          {user?.created_at ? new Date(user.created_at).toLocaleDateString() : "—"}
+        </p>
       </div>
     </div>
-  );
-}
-
-function Row({ label, value }: { label: string; value: string | null | undefined }) {
-  return (
-    <div className="space-y-0.5">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className={value ? "text-sm font-medium" : "text-sm text-muted-foreground italic"}>
-        {value ?? "Not found"}
-      </p>
-    </div>
-  );
-}
-
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-      {children}
-    </p>
   );
 }

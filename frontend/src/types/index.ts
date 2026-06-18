@@ -1,3 +1,8 @@
+export interface CustomJobSite {
+  name: string;
+  url: string;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -13,6 +18,9 @@ export interface User {
   resume_url: string | null;
   years_of_experience: number | null;
   has_resume: boolean;
+  custom_job_sites: CustomJobSite[];
+  gmail_connected: boolean;
+  gmail_last_sync: string | null;
 }
 
 export interface Job {
@@ -35,6 +43,15 @@ export interface Job {
   updated_at: string;
 }
 
+export interface EmailThread {
+  id: string;
+  subject: string;
+  from_: string;
+  date: string;
+  snippet: string;
+  gmail_url: string;
+}
+
 export interface Application {
   id: string;
   user_id: string;
@@ -45,6 +62,7 @@ export interface Application {
   notes: string | null;
   match_score: number | null;
   celery_task_id: string | null;
+  email_threads: EmailThread[];
   created_at: string;
   updated_at: string;
   job: Job | null;

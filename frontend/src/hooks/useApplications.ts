@@ -62,14 +62,24 @@ export function useCancelAutoApply() {
   });
 }
 
-export function useApplicationScreenshots(applicationId: string | null) {
+export function useSimulateAutoApply() {
+  const qc = useQueryClient();
+  return useMutation<AutoApplyResult, Error, string>({
+    mutationFn: (applicationId: string) =>
+      api.post(`/applications/${applicationId}/auto-apply/simulate`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["applications"] }),
+  });
+}
+
+export function useApplicationScreenshots(applicationId: string | null, active = true) {
   return useQuery<{ screenshots: string[]; application_id: string }>({
     queryKey: ["screenshots", applicationId],
     queryFn: async () => {
       const { data } = await api.get(`/applications/${applicationId}/screenshots`);
       return data;
     },
-    enabled: !!applicationId,
-    refetchInterval: 3000,
+    enabled: !!applicationId && active,
+    refetchInterval: 1200,
+    staleTime: 0,
   });
 }

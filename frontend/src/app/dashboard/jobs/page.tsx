@@ -5,16 +5,19 @@ import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { useJobs } from "@/hooks/useJobs";
 import {
   useCreateApplication,
+  useUpdateApplication,
   useAutoApply,
   useCancelAutoApply,
-  useApplicationScreenshots,
+  useSimulateAutoApply,
   type AutoApplyResult,
 } from "@/hooks/useApplications";
+import { SimProgress } from "@/components/SimProgress";
+import { useCustomSites, useAddCustomSite, useRemoveCustomSite } from "@/hooks/useCustomSites";
 import { api } from "@/lib/api";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import type { CustomJobSite } from "@/types";
 import {
   Dialog,
   DialogContent,
@@ -23,6 +26,24 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import type { Job, PaginatedResponse, Application } from "@/types";
+
+import type { ApplicationStatus } from "@/types";
+
+const NEXT_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
+  saved: "applying",
+  applying: "applied",
+  applied: "screening",
+  screening: "interview",
+  interview: "offer",
+};
+
+const PREV_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
+  applying: "saved",
+  applied: "applying",
+  screening: "applied",
+  interview: "screening",
+  offer: "interview",
+};
 
 // ── Filter options ────────────────────────────────────────────────────────
 const JOB_TYPES = [
@@ -35,11 +56,10 @@ const JOB_TYPES = [
 
 const EXPERIENCE_RANGES = [
   { value: "", label: "Experience" },
-  { value: "0-1 years experience", label: "0–1 yr" },
-  { value: "1-3 years experience", label: "1–3 yrs" },
-  { value: "3-5 years experience", label: "3–5 yrs" },
-  { value: "5-10 years experience", label: "5–10 yrs" },
-  { value: "10+ years experience", label: "10+ yrs" },
+  { value: "0-2 years experience", label: "0–2 yrs" },
+  { value: "2-4 years experience", label: "2–4 yrs" },
+  { value: "4-8 years experience", label: "4–8 yrs" },
+  { value: "8+ years experience", label: "8+ yrs" },
 ];
 
 const DATE_POSTED = [
@@ -49,26 +69,6 @@ const DATE_POSTED = [
   { value: 168, label: "Last 7 days" },
   { value: 720, label: "Last 30 days" },
 ];
-
-// ── Authenticated image hook ──────────────────────────────────────────────
-function useAuthImage(url: string | null): string | null {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const prevUrl = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!url) return;
-    let cancelled = false;
-    api.get(url, { responseType: "blob" }).then(({ data }) => {
-      if (cancelled) return;
-      const blob = URL.createObjectURL(data);
-      setBlobUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return blob; });
-      prevUrl.current = blob;
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [url]);
-
-  return blobUrl;
-}
 
 // ── Missing fields dialog ─────────────────────────────────────────────────
 function MissingFieldsDialog({
@@ -130,27 +130,19 @@ function JobDetailModal({
   onSaved: (appId: string) => void;
 }) {
   const createApp = useCreateApplication();
+  const updateApp = useUpdateApplication();
   const autoApply = useAutoApply();
+  const simulateApply = useSimulateAutoApply();
   const cancelApply = useCancelAutoApply();
-  const [watchProgress, setWatchProgress] = useState(false);
   const [missingFields, setMissingFields] = useState<{ field: string; label: string }[] | null>(null);
 
   const { data: appData } = useQuery<Application>({
     queryKey: ["application", savedAppId],
     queryFn: async () => (await api.get(`/applications/${savedAppId}`)).data,
     enabled: !!savedAppId,
-    refetchInterval: savedAppId ? 3000 : false,
+    refetchInterval: savedAppId ? 2000 : false,
+    staleTime: 0,
   });
-
-  const { data: screenshotData } = useApplicationScreenshots(
-    watchProgress && savedAppId ? savedAppId : null
-  );
-
-  const latestShot = screenshotData?.screenshots?.at(-1) ?? null;
-  const shotApiPath = latestShot && savedAppId
-    ? `/applications/${savedAppId}/screenshots/${latestShot}`
-    : null;
-  const shotBlobUrl = useAuthImage(shotApiPath);
 
   if (!job) return null;
 
@@ -161,6 +153,12 @@ function JobDetailModal({
   const appStatus = appData?.status;
   const isApplied = appStatus === "applied";
   const isApplying = appStatus === "applying";
+  const showSim = (isApplying || isApplied) && !!savedAppId;
+  const next = appStatus ? NEXT_STATUS[appStatus] : undefined;
+  const prev = appStatus ? PREV_STATUS[appStatus] : undefined;
+  const isOffer = appStatus === "offer";
+  const isTerminal = appStatus === "rejected" || appStatus === "withdrawn";
+  const emailThreads = appData?.email_threads ?? [];
 
   const contactEmails = job.raw_data?.contact_emails ?? [];
   const contactPhones = job.raw_data?.contact_phones ?? [];
@@ -193,10 +191,33 @@ function JobDetailModal({
     try {
       await cancelApply.mutateAsync(savedAppId);
       toast.success("Auto-apply cancelled");
-      setWatchProgress(false);
     } catch {
       toast.error("Cancel failed");
     }
+  };
+
+  const handleAdvance = async () => {
+    if (!savedAppId || !next) return;
+    await updateApp.mutateAsync({ id: savedAppId, status: next });
+    toast.success(`Moved to ${next}`);
+  };
+
+  const handleGoBack = async () => {
+    if (!savedAppId || !prev) return;
+    await updateApp.mutateAsync({ id: savedAppId, status: prev });
+    toast.success(`Moved back to ${prev}`);
+  };
+
+  const handleReject = async () => {
+    if (!savedAppId) return;
+    await updateApp.mutateAsync({ id: savedAppId, status: "rejected" });
+    toast.success("Offer rejected");
+  };
+
+  const handleWithdraw = async () => {
+    if (!savedAppId) return;
+    await updateApp.mutateAsync({ id: savedAppId, status: "withdrawn" });
+    toast.success("Application withdrawn");
   };
 
   return (
@@ -217,39 +238,30 @@ function JobDetailModal({
           {/* Status */}
           {appStatus && (
             <div className="flex items-center gap-2 flex-wrap">
-              <Badge className={isApplied ? "bg-green-600 text-white" : isApplying ? "bg-blue-600 text-white" : ""}>
+              <Badge className={isApplied ? "bg-emerald-600 text-white" : isApplying ? "bg-blue-600 text-white" : ""}>
                 {isApplied ? "✓ Applied" : isApplying ? "⟳ Applying…" : appStatus}
               </Badge>
               {isApplying && (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => setWatchProgress((v) => !v)}>
-                    {watchProgress ? "Hide progress" : "Watch progress"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-destructive"
-                    onClick={handleCancel}
-                    disabled={cancelApply.isPending}
-                  >
-                    Cancel apply
-                  </Button>
-                </>
-              )}
-              {appData?.notes && (
-                <p className="text-xs text-muted-foreground w-full">{appData.notes.replace(/\[task:[^\]]+\]/, "").trim()}</p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={handleCancel}
+                  disabled={cancelApply.isPending}
+                >
+                  Cancel apply
+                </Button>
               )}
             </div>
           )}
 
-          {/* Progress screenshot */}
-          {watchProgress && (
-            <div className="border rounded overflow-hidden bg-muted">
-              {shotBlobUrl
-                ? <img src={shotBlobUrl} alt="Browser progress" className="w-full" />
-                : <p className="text-xs text-center py-6 text-muted-foreground">Waiting for first screenshot…</p>
-              }
-            </div>
+          {/* Simulation progress — auto-shows when applying or applied */}
+          {showSim && (
+            <SimProgress
+              applicationId={savedAppId!}
+              isActive={isApplying}
+              notes={appData?.notes}
+            />
           )}
 
           {/* Contact info */}
@@ -316,13 +328,26 @@ function JobDetailModal({
               </Button>
             )}
             {savedAppId && !isApplied && !isApplying && (
-              <Button
-                onClick={() => startAutoApply()}
-                disabled={autoApply.isPending}
-                className="bg-green-600 hover:bg-green-700 text-white"
-              >
-                {autoApply.isPending ? "Checking…" : "Auto Apply"}
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    await simulateApply.mutateAsync(savedAppId);
+                    toast.success("Simulation started");
+                  }}
+                  disabled={simulateApply.isPending}
+                  className="border-violet-500/40 text-violet-400 hover:bg-violet-500/10"
+                >
+                  {simulateApply.isPending ? "Starting…" : "⚡ Simulate"}
+                </Button>
+                <Button
+                  onClick={() => startAutoApply()}
+                  disabled={autoApply.isPending}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                >
+                  {autoApply.isPending ? "Checking…" : "Auto Apply"}
+                </Button>
+              </>
             )}
             {isApplied && (
               <span className="text-green-600 font-medium text-sm flex items-center gap-1">✓ Applied</span>
@@ -352,33 +377,132 @@ function JobCard({ job, savedAppId, onClick }: { job: Job; savedAppId: string | 
     : null;
 
   return (
-    <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={onClick}>
-      <CardContent className="p-4 space-y-2">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold truncate">{job.title}</p>
-            <p className="text-sm text-muted-foreground">{job.company}</p>
+    <div
+      className="cursor-pointer group p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:border-violet-500/25 hover:bg-white/[0.05] transition-all space-y-3"
+      onClick={onClick}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500/15 to-indigo-500/15 border border-white/5 flex items-center justify-center text-white/40 text-sm font-bold shrink-0">
+            {(job.company?.[0] ?? "?").toUpperCase()}
           </div>
-          {savedAppId && <Badge variant="outline" className="text-xs shrink-0">Saved</Badge>}
-        </div>
-        <div className="flex flex-wrap gap-1 text-xs">
-          {job.location && <Badge variant="outline">{job.location}</Badge>}
-          {job.is_remote && <Badge variant="secondary">Remote</Badge>}
-          {salary && <Badge variant="outline">{salary}</Badge>}
-          <Badge variant="outline" className="capitalize">{job.source}</Badge>
-        </div>
-        {job.skills_required && job.skills_required.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {job.skills_required.slice(0, 4).map((s) => (
-              <span key={s} className="text-xs bg-muted px-1.5 py-0.5 rounded">{s}</span>
-            ))}
+          <div className="min-w-0">
+            <p className="font-semibold text-white/85 truncate text-sm">{job.title}</p>
+            <p className="text-xs text-white/40">{job.company}</p>
           </div>
+        </div>
+        {savedAppId && (
+          <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/15 shrink-0">
+            Saved
+          </span>
         )}
-        {job.description && (
-          <p className="text-xs text-muted-foreground line-clamp-2">{job.description}</p>
-        )}
-      </CardContent>
-    </Card>
+      </div>
+      <div className="flex flex-wrap gap-1.5 text-xs">
+        {job.location && <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/5 text-white/35">{job.location}</span>}
+        {job.is_remote && <span className="px-2 py-0.5 rounded-lg bg-blue-500/10 border border-blue-500/15 text-blue-400">Remote</span>}
+        {salary && <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/15 text-emerald-400">{salary}</span>}
+        <span className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/5 text-white/25 capitalize">{job.source}</span>
+      </div>
+      {job.skills_required && job.skills_required.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {job.skills_required.slice(0, 4).map((s) => (
+            <span key={s} className="text-xs bg-violet-500/8 border border-violet-500/15 text-violet-300/70 px-1.5 py-0.5 rounded">{s}</span>
+          ))}
+        </div>
+      )}
+      {job.description && (
+        <p className="text-xs text-white/25 line-clamp-2 leading-relaxed">{job.description}</p>
+      )}
+    </div>
+  );
+}
+
+// ── Custom sites panel ────────────────────────────────────────────────────
+function CustomSitesPanel() {
+  const { data: sites = [] } = useCustomSites();
+  const addSite = useAddCustomSite();
+  const removeSite = useRemoveCustomSite();
+  const [showForm, setShowForm] = useState(false);
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+
+  const handleAdd = async () => {
+    if (!name.trim() || !url.trim()) return;
+    const normalized = url.trim().startsWith("http") ? url.trim() : `https://${url.trim()}`;
+    try {
+      await addSite.mutateAsync({ name: name.trim(), url: normalized });
+      setName(""); setUrl(""); setShowForm(false);
+      toast.success(`${name} added to your scrape sources`);
+    } catch {
+      toast.error("Failed to add site");
+    }
+  };
+
+  return (
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-white/30 uppercase tracking-widest">Your job sources</p>
+        <button
+          type="button"
+          onClick={() => setShowForm((v) => !v)}
+          className="text-xs text-violet-400 hover:text-violet-300 transition-colors font-medium"
+        >
+          {showForm ? "Cancel" : "+ Add site"}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {["LinkedIn", "Indeed", "Glassdoor", "ZipRecruiter"].map((s) => (
+          <span key={s} className="text-xs px-2.5 py-1 rounded-lg bg-white/5 border border-white/5 text-white/30">
+            {s}
+          </span>
+        ))}
+        {sites.map((s) => (
+          <span key={s.url} className="text-xs px-2.5 py-1 rounded-lg bg-violet-500/10 border border-violet-500/20 text-violet-300 flex items-center gap-1.5">
+            {s.name}
+            <button
+              type="button"
+              onClick={() => removeSite.mutateAsync(s).catch(() => toast.error("Remove failed"))}
+              className="text-violet-400/60 hover:text-red-400 transition-colors font-bold leading-none"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+
+      {showForm && (
+        <div className="flex gap-2 flex-wrap items-end">
+          <div className="space-y-1">
+            <label className="text-xs text-white/30">Site name</label>
+            <input
+              placeholder="e.g. Naukri"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-8 px-3 rounded-lg bg-white/5 border border-white/10 text-white/70 placeholder-white/20 text-xs focus:outline-none focus:border-violet-500/50 w-36"
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs text-white/30">URL</label>
+            <input
+              placeholder="naukri.com"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              className="h-8 px-3 rounded-lg bg-white/5 border border-white/10 text-white/70 placeholder-white/20 text-xs focus:outline-none focus:border-violet-500/50 w-48"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            disabled={addSite.isPending || !name.trim() || !url.trim()}
+            className="h-8 px-4 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+          >
+            {addSite.isPending ? "Adding…" : "Add"}
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -395,6 +519,7 @@ export default function JobsPage() {
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
 
+  const { data: customSites = [] } = useCustomSites();
   const { data, isLoading: listLoading } = useJobs({ q: activeSearch || undefined, limit: 100 });
 
   const scrape = useMutation<PaginatedResponse<Job>, Error, void>({
@@ -407,6 +532,7 @@ export default function JobsPage() {
         job_type: jobType || undefined,
         experience_level: experienceRange || undefined,
         hours_old: hoursOld || undefined,
+        // User's custom sites auto-included server-side; pass nothing extra
       });
       return data;
     },
@@ -427,35 +553,57 @@ export default function JobsPage() {
 
   const isBusy = scrape.isPending || listLoading;
 
-  const selectClass = "h-9 rounded-md border border-input bg-background px-3 py-1 text-sm ring-offset-background focus:outline-none focus:ring-2 focus:ring-ring";
+  const selectClass = "h-9 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-sm focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all [&>option]:bg-[#1a1a24] [&>option]:text-white/70";
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-2xl font-bold">Job Board</h2>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-white">Job Board</h1>
+        <p className="text-white/30 text-sm mt-1">Search and apply to jobs across multiple platforms</p>
+      </div>
 
       {/* Search row */}
       <div className="flex flex-wrap gap-2">
-        <Input
+        <input
+          type="text"
           placeholder="Job title or role…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-          className="w-52"
+          className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all w-52"
         />
-        <Input
+        <input
+          type="text"
           placeholder="Location (optional)"
           value={location}
           onChange={(e) => setLocation(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-          className="w-44"
+          className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all w-44"
         />
-        <Button onClick={handleSearch} disabled={isBusy || !query.trim()}>
-          {scrape.isPending ? "Scraping…" : "Search"}
-        </Button>
+        <button
+          onClick={handleSearch}
+          disabled={isBusy || !query.trim()}
+          className="h-10 px-5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-sm font-semibold transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+        >
+          {scrape.isPending ? (
+            <>
+              <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              Scraping…
+            </>
+          ) : (
+            <>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+              Search
+            </>
+          )}
+        </button>
         {activeSearch && (
-          <Button variant="ghost" onClick={() => { setActiveSearch(""); setQuery(""); setLocation(""); }}>
+          <button
+            onClick={() => { setActiveSearch(""); setQuery(""); setLocation(""); }}
+            className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white/40 hover:text-white/60 text-sm transition-all"
+          >
             Clear
-          </Button>
+          </button>
         )}
       </div>
 
@@ -488,20 +636,32 @@ export default function JobsPage() {
         </select>
       </div>
 
+      <CustomSitesPanel />
+
       {scrape.isPending && (
-        <p className="text-sm text-muted-foreground animate-pulse">
-          Scraping LinkedIn, Indeed, Glassdoor, ZipRecruiter for "{query}"…
-        </p>
+        <div className="flex items-center gap-2 text-sm text-white/30 animate-pulse py-1">
+          <span className="w-4 h-4 border-2 border-white/20 border-t-violet-400 rounded-full animate-spin" />
+          Scraping LinkedIn, Indeed, Glassdoor, ZipRecruiter
+          {customSites.length > 0 ? `, ${customSites.map((s) => s.name).join(", ")}` : ""}
+          {` for "${query}"…`}
+        </div>
       )}
 
       {!isBusy && activeSearch && data?.items.length === 0 && (
-        <p className="text-muted-foreground text-sm">No jobs found for "{activeSearch}".</p>
+        <div className="flex flex-col items-center justify-center py-12 text-center gap-2">
+          <p className="text-white/30 text-sm">No jobs found for "{activeSearch}"</p>
+          <p className="text-white/20 text-xs">Try different keywords or check your filters</p>
+        </div>
       )}
 
       {!activeSearch && !isBusy && (
-        <p className="text-muted-foreground text-sm">
-          Type a job role and click Search to find jobs across LinkedIn, Indeed, Glassdoor &amp; ZipRecruiter.
-        </p>
+        <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          </div>
+          <p className="text-white/30 text-sm">Search for a job role to get started</p>
+          <p className="text-white/20 text-xs">Scrapes LinkedIn, Indeed, Glassdoor & ZipRecruiter simultaneously</p>
+        </div>
       )}
 
       <div className="grid gap-3 md:grid-cols-2">
@@ -516,7 +676,7 @@ export default function JobsPage() {
       </div>
 
       {data && data.total > 0 && (
-        <p className="text-xs text-muted-foreground">{data.total} jobs found</p>
+        <p className="text-xs text-white/20">{data.total} job{data.total !== 1 ? "s" : ""} found</p>
       )}
 
       <JobDetailModal

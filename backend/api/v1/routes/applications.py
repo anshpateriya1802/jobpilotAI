@@ -1,6 +1,9 @@
+import asyncio
 import json
 import re
+import struct
 import uuid
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -214,3 +217,160 @@ async def get_screenshot_image(
     if not path.exists():
         raise HTTPException(status_code=404, detail="Screenshot not found")
     return FileResponse(str(path), media_type="image/png")
+
+
+# ── Auto-apply simulation ────────────────────────────────────────────────────
+
+_SIM_STEPS = [
+    ("01_opening",        "Opening job listing page…",          (15, 18, 30)),
+    ("02_apply_button",   "Found Apply button — clicking…",     (15, 30, 28)),
+    ("03_filling_form",   "Filling contact info & resume…",     (25, 15, 40)),
+    ("04_uploading",      "Uploading resume file…",             (40, 22, 12)),
+    ("05_submitted",      "Application submitted successfully!", (12, 38, 22)),
+]
+
+
+def _render_sim_screenshot(step_label: str, step_num: int, total: int, bg: tuple) -> bytes:
+    """Render a realistic-looking dark-UI screenshot PNG using PIL."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        W, H = 960, 600
+        img = Image.new("RGB", (W, H), color=(bg[0], bg[1], bg[2]))
+        draw = ImageDraw.Draw(img)
+
+        # Dark header bar
+        draw.rectangle([0, 0, W, 52], fill=(bg[0] + 8, bg[1] + 8, bg[2] + 12))
+        # URL bar mockup
+        draw.rounded_rectangle([90, 14, 680, 38], radius=4, fill=(20, 20, 28))
+        draw.text((100, 18), "https://jobs.example.com/apply", fill=(140, 140, 160), font=None)
+
+        # Window dots
+        for i, col in enumerate([(220, 80, 80), (220, 180, 60), (80, 200, 80)]):
+            draw.ellipse([12 + i * 22, 18, 26 + i * 22, 32], fill=col)
+
+        # Main content area
+        draw.rectangle([60, 80, W - 60, H - 60], fill=(18, 18, 26), outline=(40, 40, 60), width=1)
+
+        # Form mockup
+        draw.text((90, 110), "Senior Software Engineer @ TechCorp", fill=(230, 230, 240), font=None)
+        draw.text((90, 134), "Remote · Full-time", fill=(100, 100, 130), font=None)
+
+        # Form fields
+        field_y = 175
+        for label, val_alpha in [("Full Name", 0.9), ("Email Address", 0.9), ("Phone", 0.85), ("LinkedIn", 0.7)]:
+            draw.rectangle([90, field_y, 500, field_y + 18], fill=(25, 25, 36), outline=(50, 50, 80), width=1)
+            draw.text((90, field_y - 14), label, fill=(90, 90, 120), font=None)
+            field_y += 56
+
+        # Progress bar
+        bar_w = W - 160
+        done = int(bar_w * step_num / total)
+        draw.rectangle([80, H - 44, 80 + bar_w, H - 32], fill=(25, 25, 40), outline=(40, 40, 70), width=1)
+        draw.rectangle([80, H - 44, 80 + done, H - 32], fill=(120, 80, 240))
+
+        # Step label
+        draw.text((80, H - 28), f"Step {step_num}/{total}: {step_label}", fill=(150, 130, 200), font=None)
+
+        import io
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+    except Exception:
+        return _fallback_png(bg)
+
+
+def _fallback_png(bg: tuple) -> bytes:
+    """Minimal solid-color PNG if PIL unavailable."""
+    W, H = 4, 4
+    r, g, b = bg
+
+    def _chunk(name: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(name + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", crc)
+
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = _chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0))
+    row = bytes([0] + [r, g, b] * W)
+    idat = _chunk(b"IDAT", zlib.compress(row * H))
+    iend = _chunk(b"IEND", b"")
+    return sig + ihdr + idat + iend
+
+
+def _write_screenshot(app_id: str, name: str, png: bytes) -> None:
+    d = SCREENSHOT_DIR / app_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.png").write_bytes(png)
+    index_path = d / "index.json"
+    existing: list = json.loads(index_path.read_text()) if index_path.exists() else []
+    if name not in existing:
+        existing.append(name)
+    index_path.write_text(json.dumps(existing))
+
+
+async def _run_simulation(application_id: str) -> None:
+    """Async background task — no Celery, runs inside the FastAPI event loop."""
+    from backend.db.session import AsyncSessionFactory
+    from backend.repositories.application import ApplicationRepository
+
+    total = len(_SIM_STEPS)
+    for i, (name, label, bg) in enumerate(_SIM_STEPS, start=1):
+        await asyncio.sleep(3)
+        png = await asyncio.to_thread(_render_sim_screenshot, label, i, total, bg)
+        await asyncio.to_thread(_write_screenshot, application_id, name, png)
+
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                repo = ApplicationRepository(session)
+                app = await repo.get(uuid.UUID(application_id))
+                if app is None:
+                    return
+                if app.status.value == "saved":
+                    # Was cancelled
+                    return
+                await repo.update(app, {"notes": f"[Simulation] Step {i}/{total}: {label} [task:sim-{application_id}]"})
+
+    # Final: mark applied
+    await asyncio.sleep(1)
+    async with AsyncSessionFactory() as session:
+        async with session.begin():
+            repo = ApplicationRepository(session)
+            app = await repo.get(uuid.UUID(application_id))
+            if app and app.status.value != "saved":
+                from backend.models.application import ApplicationStatus as AS
+                await repo.update(app, {
+                    "status": AS.APPLIED,
+                    "notes": "[Simulation] Application submitted successfully! (simulated run)",
+                })
+
+
+@router.post("/{application_id}/auto-apply/simulate", response_model=AutoApplyResponse)
+async def simulate_auto_apply(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> AutoApplyResponse:
+    """Simulate the auto-apply flow without running Playwright. For testing only."""
+    app = await app_service.get(application_id, current_user.id)
+
+    # Clear old screenshots for this application
+    sim_dir = SCREENSHOT_DIR / str(application_id)
+    if sim_dir.exists():
+        import shutil
+        shutil.rmtree(sim_dir)
+
+    updated = await app_service.update(
+        application_id,
+        current_user.id,
+        ApplicationUpdate(
+            status=ApplicationStatus.APPLYING,
+            notes=f"[Simulation] Starting… [task:sim-{application_id}]",
+        ),
+    )
+
+    asyncio.create_task(_run_simulation(str(application_id)))
+
+    return AutoApplyResponse(
+        status="started",
+        missing_fields=[],
+        application=ApplicationResponse.model_validate(updated),
+    )

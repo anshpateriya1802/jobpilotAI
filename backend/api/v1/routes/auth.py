@@ -1,9 +1,11 @@
+import json
 import shutil
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.dependencies import get_auth_service, get_current_user
@@ -11,6 +13,7 @@ from backend.db.dependencies import get_db
 from backend.models.user import User
 from backend.repositories.user import UserRepository
 from backend.schemas.user import (
+    CustomJobSite,
     LoginRequest,
     RefreshRequest,
     TokenResponse,
@@ -66,7 +69,8 @@ async def update_profile(
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
     user_repo = UserRepository(db)
-    updated = await user_repo.update(current_user, profile_in.model_dump(exclude_none=True))
+    user = await user_repo.get(current_user.id)
+    updated = await user_repo.update(user, profile_in.model_dump(exclude_none=True))
     return UserResponse.model_validate(updated)
 
 
@@ -93,11 +97,53 @@ async def upload_resume(
         resume_text = ""
 
     user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
     updated = await user_repo.update(
-        current_user,
+        user,
         {"resume_path": str(dest), "resume_text": resume_text},
     )
     return UserResponse.model_validate(updated)
+
+
+@router.get("/sites", response_model=list[CustomJobSite])
+async def list_custom_sites(current_user: User = Depends(get_current_user)) -> list[CustomJobSite]:
+    raw = getattr(current_user, "custom_job_sites", None)
+    if not raw:
+        return []
+    try:
+        return [CustomJobSite(**s) for s in json.loads(raw)]
+    except Exception:
+        return []
+
+
+@router.post("/sites", response_model=list[CustomJobSite])
+async def add_custom_site(
+    site: CustomJobSite,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[CustomJobSite]:
+    user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
+    existing = json.loads(user.custom_job_sites or "[]")
+    if any(s.get("url") == site.url for s in existing):
+        return [CustomJobSite(**s) for s in existing]
+    existing.append(site.model_dump())
+    await user_repo.update(user, {"custom_job_sites": json.dumps(existing)})
+    return [CustomJobSite(**s) for s in existing]
+
+
+@router.delete("/sites", response_model=list[CustomJobSite])
+async def remove_custom_site(
+    site: CustomJobSite,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[CustomJobSite]:
+    user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
+    existing = json.loads(user.custom_job_sites or "[]")
+    updated = [s for s in existing if s.get("url") != site.url]
+    await user_repo.update(user, {"custom_job_sites": json.dumps(updated)})
+    return [CustomJobSite(**s) for s in updated]
 
 
 @router.get("/resume/parsed")

@@ -1,10 +1,16 @@
+import json
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List
 
 from pydantic import BaseModel, EmailStr, field_validator
 
 from backend.models.user import UserRole
+
+
+class CustomJobSite(BaseModel):
+    name: str       # display name, e.g. "Naukri"
+    url: str        # base URL, e.g. "https://naukri.com"
 
 
 class UserBase(BaseModel):
@@ -51,6 +57,9 @@ class UserResponse(UserBase):
     resume_url: Optional[str] = None
     years_of_experience: Optional[int] = None
     has_resume: bool = False
+    custom_job_sites: List[CustomJobSite] = []
+    gmail_connected: bool = False
+    gmail_last_sync: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 
@@ -58,6 +67,14 @@ class UserResponse(UserBase):
     def model_validate(cls, obj, **kwargs):
         instance = super().model_validate(obj, **kwargs)
         instance.has_resume = bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None))
+        raw = getattr(obj, "custom_job_sites", None)
+        if raw:
+            try:
+                instance.custom_job_sites = [CustomJobSite(**s) for s in json.loads(raw)]
+            except Exception:
+                instance.custom_job_sites = []
+        instance.gmail_connected = bool(getattr(obj, "gmail_refresh_token", None))
+        instance.gmail_last_sync = getattr(obj, "gmail_last_sync", None)
         return instance
 
 

@@ -1,10 +1,11 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useApplications, useUpdateApplication, useDeleteApplication, useAutoApply, useCancelAutoApply, useApplicationScreenshots, type AutoApplyResult } from "@/hooks/useApplications";
+import { useApplications, useUpdateApplication, useDeleteApplication, useAutoApply, useCancelAutoApply, useSimulateAutoApply, type AutoApplyResult } from "@/hooks/useApplications";
+import { useGmailSync } from "@/hooks/useGmail";
+import { SimProgress } from "@/components/SimProgress";
 import { api } from "@/lib/api";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -15,17 +16,18 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import type { Application, ApplicationStatus, Job } from "@/types";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { Application, ApplicationStatus, EmailThread, Job } from "@/types";
 
 const STATUS_COLORS: Record<ApplicationStatus, string> = {
-  saved: "bg-gray-100 text-gray-700",
-  applying: "bg-blue-100 text-blue-700",
-  applied: "bg-indigo-100 text-indigo-700",
-  screening: "bg-yellow-100 text-yellow-700",
-  interview: "bg-orange-100 text-orange-700",
-  offer: "bg-green-100 text-green-700",
-  rejected: "bg-red-100 text-red-700",
-  withdrawn: "bg-gray-100 text-gray-400",
+  saved: "bg-white/5 text-white/40",
+  applying: "bg-blue-500/10 text-blue-400",
+  applied: "bg-indigo-500/10 text-indigo-400",
+  screening: "bg-yellow-500/10 text-yellow-400",
+  interview: "bg-orange-500/10 text-orange-400",
+  offer: "bg-emerald-500/10 text-emerald-400",
+  rejected: "bg-red-500/10 text-red-400",
+  withdrawn: "bg-white/5 text-white/25",
 };
 
 const NEXT_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
@@ -36,20 +38,13 @@ const NEXT_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
   interview: "offer",
 };
 
-// ── Authenticated image ───────────────────────────────────────────────────
-function useAuthImage(url: string | null): string | null {
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (!url) return;
-    let cancelled = false;
-    api.get(url, { responseType: "blob" }).then(({ data }) => {
-      if (cancelled) return;
-      setBlobUrl((prev) => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(data); });
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [url]);
-  return blobUrl;
-}
+const PREV_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
+  applying: "saved",
+  applied: "applying",
+  screening: "applied",
+  interview: "screening",
+  offer: "interview",
+};
 
 // ── Missing fields dialog ─────────────────────────────────────────────────
 function MissingFieldsDialog({
@@ -108,10 +103,10 @@ function AppDetailModal({
 }) {
   const qc = useQueryClient();
   const autoApply = useAutoApply();
+  const simulateApply = useSimulateAutoApply();
   const cancelApply = useCancelAutoApply();
   const update = useUpdateApplication();
   const remove = useDeleteApplication();
-  const [watchProgress, setWatchProgress] = useState(false);
   const [missingFields, setMissingFields] = useState<{ field: string; label: string }[] | null>(null);
 
   // Live-refresh this application's state while modal open
@@ -119,27 +114,23 @@ function AppDetailModal({
     queryKey: ["application", app?.id],
     queryFn: async () => (await api.get(`/applications/${app!.id}`)).data,
     enabled: open && !!app?.id,
-    refetchInterval: open ? 3000 : false,
+    refetchInterval: open ? 2000 : false,
+    staleTime: 0,
   });
 
   const current = liveApp ?? app;
   const job = current?.job;
 
-  const { data: screenshotData } = useApplicationScreenshots(
-    watchProgress && current?.id ? current.id : null
-  );
-  const latestShot = screenshotData?.screenshots?.at(-1) ?? null;
-  const shotBlobUrl = useAuthImage(
-    latestShot && current?.id
-      ? `/applications/${current.id}/screenshots/${latestShot}`
-      : null
-  );
-
   if (!app || !current) return null;
 
   const isApplied = current.status === "applied";
   const isApplying = current.status === "applying";
+  const showSim = isApplying || isApplied;
   const next = NEXT_STATUS[current.status];
+  const prev = PREV_STATUS[current.status];
+  const isOffer = current.status === "offer";
+  const isTerminal = current.status === "rejected" || current.status === "withdrawn";
+  const emailThreads: EmailThread[] = current.email_threads ?? [];
 
   const contactEmails = job?.raw_data?.contact_emails ?? [];
   const contactPhones = job?.raw_data?.contact_phones ?? [];
@@ -160,7 +151,6 @@ function AppDetailModal({
     try {
       await cancelApply.mutateAsync(current.id);
       toast.success("Auto-apply cancelled");
-      setWatchProgress(false);
     } catch {
       toast.error("Cancel failed");
     }
@@ -170,6 +160,22 @@ function AppDetailModal({
     if (!next) return;
     await update.mutateAsync({ id: current.id, status: next });
     toast.success(`Moved to ${next}`);
+  };
+
+  const handleGoBack = async () => {
+    if (!prev) return;
+    await update.mutateAsync({ id: current.id, status: prev });
+    toast.success(`Moved back to ${prev}`);
+  };
+
+  const handleReject = async () => {
+    await update.mutateAsync({ id: current.id, status: "rejected" });
+    toast.success("Offer rejected");
+  };
+
+  const handleWithdraw = async () => {
+    await update.mutateAsync({ id: current.id, status: "withdrawn" });
+    toast.success("Application withdrawn");
   };
 
   const handleRemove = async () => {
@@ -205,38 +211,26 @@ function AppDetailModal({
               {current.status}
             </span>
             {isApplying && (
-              <>
-                <Button size="sm" variant="outline" onClick={() => setWatchProgress((v) => !v)}>
-                  {watchProgress ? "Hide progress" : "Watch progress"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive"
-                  onClick={handleCancel}
-                  disabled={cancelApply.isPending}
-                >
-                  Cancel apply
-                </Button>
-              </>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive"
+                onClick={handleCancel}
+                disabled={cancelApply.isPending}
+              >
+                Cancel apply
+              </Button>
             )}
-            {isApplied && <span className="text-green-600 font-medium text-sm">✓ Applied</span>}
+            {isApplied && <span className="text-emerald-400 font-medium text-sm">✓ Applied</span>}
           </div>
 
-          {current.notes && (
-            <p className="text-xs text-muted-foreground">
-              {current.notes.replace(/\[task:[^\]]+\]/, "").trim()}
-            </p>
-          )}
-
-          {/* Watch progress screenshot */}
-          {watchProgress && (
-            <div className="border rounded overflow-hidden bg-muted">
-              {shotBlobUrl
-                ? <img src={shotBlobUrl} alt="Browser progress" className="w-full" />
-                : <p className="text-xs text-center py-6 text-muted-foreground">Waiting for first screenshot…</p>
-              }
-            </div>
+          {/* Simulation progress — auto-show when applying or applied via simulation */}
+          {showSim && current.id && (
+            <SimProgress
+              applicationId={current.id}
+              isActive={isApplying}
+              notes={current.notes}
+            />
           )}
 
           {/* Contact info */}
@@ -283,6 +277,29 @@ function AppDetailModal({
             </div>
           )}
 
+          {/* Gmail email threads */}
+          {emailThreads.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                <svg className="w-3.5 h-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
+                Emails from company ({emailThreads.length})
+              </p>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                {emailThreads.map((t) => (
+                  <a key={t.id} href={t.gmail_url} target="_blank" rel="noopener noreferrer"
+                    className="block p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] transition-all group">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-medium text-white/70 group-hover:text-white/90 truncate">{t.subject}</p>
+                      <span className="text-xs text-white/25 shrink-0">{new Date(t.date).toLocaleDateString()}</span>
+                    </div>
+                    <p className="text-xs text-white/30 truncate mt-0.5">{t.from_}</p>
+                    <p className="text-xs text-white/25 line-clamp-1 mt-0.5">{t.snippet}</p>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           <DialogFooter showCloseButton>
             <Button
               size="sm"
@@ -293,9 +310,30 @@ function AppDetailModal({
             >
               Remove
             </Button>
+            {/* Bidirectional status navigation */}
+            {prev && !isApplying && (
+              <Button size="sm" variant="ghost" onClick={handleGoBack} disabled={update.isPending}
+                className="text-white/40 hover:text-white/70">
+                ← {prev}
+              </Button>
+            )}
             {next && (
               <Button size="sm" variant="outline" onClick={handleAdvance} disabled={update.isPending}>
                 → {next}
+              </Button>
+            )}
+            {/* Reject offer */}
+            {isOffer && (
+              <Button size="sm" variant="ghost" onClick={handleReject} disabled={update.isPending}
+                className="text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                Reject Offer
+              </Button>
+            )}
+            {/* Withdraw */}
+            {!isTerminal && !isApplying && (
+              <Button size="sm" variant="ghost" onClick={handleWithdraw} disabled={update.isPending}
+                className="text-white/25 hover:text-white/50">
+                Withdraw
               </Button>
             )}
             {job?.source_url && (
@@ -303,15 +341,29 @@ function AppDetailModal({
                 <Button variant="outline" size="sm">View Original</Button>
               </a>
             )}
-            {!isApplied && !isApplying && (
-              <Button
-                size="sm"
-                onClick={() => startAutoApply()}
-                disabled={autoApply.isPending}
-                className="bg-green-600 hover:bg-green-700 text-white"
-              >
-                {autoApply.isPending ? "Checking…" : "Auto Apply"}
-              </Button>
+            {!isApplied && !isApplying && !isTerminal && (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await simulateApply.mutateAsync(current.id);
+                    toast.success("Simulation started");
+                  }}
+                  disabled={simulateApply.isPending}
+                  className="border-violet-500/40 text-violet-400 hover:bg-violet-500/10"
+                >
+                  {simulateApply.isPending ? "Starting…" : "⚡ Simulate"}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => startAutoApply()}
+                  disabled={autoApply.isPending}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                >
+                  {autoApply.isPending ? "Checking…" : "Auto Apply"}
+                </Button>
+              </>
             )}
           </DialogFooter>
         </DialogContent>
@@ -334,33 +386,36 @@ function AppDetailModal({
 // ── App Card ──────────────────────────────────────────────────────────────
 function AppCard({ app, onClick }: { app: Application; onClick: () => void }) {
   return (
-    <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={onClick}>
-      <CardContent className="p-4 space-y-2">
-        <div className="flex items-start justify-between">
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold truncate">{app.job?.title ?? "Unknown"}</p>
-            <p className="text-sm text-muted-foreground">{app.job?.company}</p>
+    <div
+      className="cursor-pointer group p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] hover:bg-white/[0.05] transition-all space-y-3"
+      onClick={onClick}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-500/20 to-indigo-500/20 border border-white/5 flex items-center justify-center text-white/40 text-sm font-bold shrink-0">
+            {(app.job?.company?.[0] ?? "?").toUpperCase()}
           </div>
-          <span className={`text-xs px-2 py-1 rounded-full font-medium capitalize shrink-0 ${STATUS_COLORS[app.status]}`}>
-            {app.status}
-          </span>
+          <div className="min-w-0">
+            <p className="font-semibold text-white/80 truncate text-sm">{app.job?.title ?? "Unknown"}</p>
+            <p className="text-xs text-white/40 truncate">{app.job?.company}</p>
+          </div>
         </div>
-        {app.job?.location && (
-          <p className="text-xs text-muted-foreground">{app.job.location}</p>
-        )}
+        <span className={`text-xs px-2 py-1 rounded-full font-medium capitalize shrink-0 ${STATUS_COLORS[app.status]}`}>
+          {app.status}
+        </span>
+      </div>
+      <div className="flex items-center gap-3 text-xs text-white/25">
+        {app.job?.location && <span>{app.job.location}</span>}
         {app.match_score != null && (
-          <p className="text-xs text-muted-foreground">
-            Match: <span className="font-medium">{Math.round(app.match_score * 100)}%</span>
-          </p>
+          <span className="text-violet-400/60">
+            {Math.round(app.match_score * 100)}% match
+          </span>
         )}
         {app.notes && (
-          <p className="text-xs text-muted-foreground line-clamp-1">
-            {app.notes.replace(/\[task:[^\]]+\]/, "").trim()}
-          </p>
+          <span className="truncate">{app.notes.replace(/\[task:[^\]]+\]/, "").trim()}</span>
         )}
-        <p className="text-xs text-muted-foreground">Click to view details</p>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
@@ -372,18 +427,44 @@ export default function ApplicationsPage() {
   const [filter, setFilter] = useState<ApplicationStatus | "all">("all");
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
   const { data, isLoading } = useApplications(filter === "all" ? undefined : filter);
+  const gmailSync = useGmailSync();
+
+  const handleGmailSync = async () => {
+    try {
+      const result = await gmailSync.mutateAsync();
+      toast.success(`Gmail sync done — ${result.emails_found} email${result.emails_found !== 1 ? "s" : ""} found across ${result.synced} application${result.synced !== 1 ? "s" : ""}`);
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail ?? "Sync failed";
+      toast.error(msg === "Gmail not connected" ? "Connect Gmail in your profile first" : msg);
+    }
+  };
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-2xl font-bold">Applications</h2>
+    <div className="space-y-6">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-bold text-white">Applications</h2>
+          <p className="text-white/30 text-sm mt-1">Track and manage your job applications</p>
+        </div>
+        <button
+          onClick={handleGmailSync}
+          disabled={gmailSync.isPending}
+          className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg border border-white/[0.08] text-white/40 hover:text-white/70 hover:border-white/20 hover:bg-white/5 transition-all disabled:opacity-50"
+        >
+          <svg className="w-3.5 h-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
+          {gmailSync.isPending ? "Syncing…" : "Sync Gmail"}
+        </button>
+      </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1.5">
         {FILTER_STATUSES.map((s) => (
           <button
             key={s}
             onClick={() => setFilter(s)}
-            className={`text-xs px-3 py-1 rounded-full border transition-colors capitalize ${
-              filter === s ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-accent"
+            className={`text-xs px-3 py-1.5 rounded-lg border transition-all capitalize font-medium ${
+              filter === s
+                ? "bg-violet-500/15 text-violet-300 border-violet-500/30"
+                : "border-white/[0.06] text-white/40 hover:text-white/60 hover:bg-white/5"
             }`}
           >
             {s}
@@ -391,10 +472,21 @@ export default function ApplicationsPage() {
         ))}
       </div>
 
-      {isLoading && <p className="text-muted-foreground text-sm">Loading…</p>}
+      {isLoading && (
+        <div className="flex items-center gap-2 text-white/30 text-sm py-4">
+          <span className="w-4 h-4 border-2 border-white/20 border-t-violet-400 rounded-full animate-spin" />
+          Loading…
+        </div>
+      )}
 
       {!isLoading && data?.items.length === 0 && (
-        <p className="text-muted-foreground text-sm">No applications yet. Go save some jobs!</p>
+        <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
+          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          </div>
+          <p className="text-white/30 text-sm">No applications yet</p>
+          <p className="text-white/20 text-xs">Go save some jobs to start tracking</p>
+        </div>
       )}
 
       <div className="grid gap-3 md:grid-cols-2">
@@ -404,7 +496,7 @@ export default function ApplicationsPage() {
       </div>
 
       {data && data.total > 0 && (
-        <p className="text-xs text-muted-foreground">{data.total} total</p>
+        <p className="text-xs text-white/20">{data.total} total application{data.total !== 1 ? "s" : ""}</p>
       )}
 
       <AppDetailModal

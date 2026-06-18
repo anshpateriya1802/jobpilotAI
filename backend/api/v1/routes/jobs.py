@@ -26,9 +26,10 @@ class ScrapeRequest(BaseModel):
     location: Optional[str] = None
     results_wanted: int = 20
     is_remote: Optional[bool] = None
-    job_type: Optional[str] = None        # fulltime | parttime | internship | contract
-    experience_level: Optional[str] = None  # prepended to query
-    hours_old: Optional[int] = None       # 24 | 72 | 168 | 720
+    job_type: Optional[str] = None
+    experience_level: Optional[str] = None
+    hours_old: Optional[int] = None
+    custom_site_urls: Optional[list[str]] = None  # passed from frontend per user
 
 
 def get_job_service(db: AsyncSession = Depends(get_db)) -> JobService:
@@ -64,13 +65,24 @@ async def scrape_jobs(
     """Scrape jobs from all sources for a query, upsert to DB, return results."""
     from backend.scraper.providers.jobspy_provider import scrape_sync
 
+    # Merge user's saved custom sites with any explicitly passed ones
+    import json as _json
+    user_custom_urls = []
+    raw_sites = getattr(current_user, "custom_job_sites", None)
+    if raw_sites:
+        try:
+            user_custom_urls = [s["url"] for s in _json.loads(raw_sites) if s.get("url")]
+        except Exception:
+            pass
+    all_custom = list(dict.fromkeys((req.custom_site_urls or []) + user_custom_urls))
+
     loop = asyncio.get_event_loop()
     job_list: list[JobCreate] = await loop.run_in_executor(
         _executor,
         lambda: scrape_sync(
             req.query, req.location, req.results_wanted,
             req.is_remote, req.job_type, req.experience_level,
-            req.hours_old,
+            req.hours_old, all_custom,
         ),
     )
 

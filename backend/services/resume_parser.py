@@ -74,7 +74,8 @@ _SECTION_HEADERS = {
         re.IGNORECASE,
     ),
     "projects": re.compile(
-        r"^\s*projects?(?:\s+&\s+achievements)?|personal\s+projects?|side\s+projects?|notable\s+projects?",
+        r"^\s*(?:personal\s+|side\s+|academic\s+|open[\s\-]?source\s+|notable\s+|selected\s+|key\s+|featured\s+)?projects?(?:\s+&\s+(?:achievements?|work|publications?))?$"
+        r"|^\s*(?:portfolio|open[\s\-]?source(?:\s+contributions?)?|notable\s+work|selected\s+work|personal\s+work|my\s+work|things\s+i.?ve\s+built)$",
         re.IGNORECASE,
     ),
     "summary": re.compile(
@@ -331,22 +332,50 @@ def _parse_education(sections: dict) -> list[dict]:
     return entries[:6]
 
 
-def _looks_like_project_title(line: str) -> bool:
-    """Heuristic: short line, not a pure description sentence."""
+_ACTION_VERBS = re.compile(
+    r"^(?:developed?|built|created?|designed?|implemented?|worked?|led|managed?|used?|"
+    r"utilized?|integrated?|deployed?|automated?|optimized?|architected?|established?|"
+    r"contributed?|maintained?|improved?|reduced?|increased?|achieved?|delivered?|"
+    r"collaborated?|researched?|analyzed?|migrated?|refactored?|wrote|added?|"
+    r"responsible|handles?|helps?|allows?|enables?|provides?|supports?)\b",
+    re.IGNORECASE,
+)
+_TECH_LABEL = re.compile(
+    r"^(?:tech(?:nologies)?|stack|built\s+with|tools?|languages?|frameworks?|description)\s*[:\-]",
+    re.IGNORECASE,
+)
+
+
+def _is_project_title(line: str) -> bool:
     line = line.strip()
-    if not line or len(line) > 100:
+    if not line or len(line) > 90:
         return False
-    # Explicit tech/stack/label lines are not titles
-    if re.match(r"(?:tech(?:nologies)?|stack|built\s+with|tools?|description)\s*[:\-]", line, re.IGNORECASE):
+    if _TECH_LABEL.match(line):
         return False
-    # Lines starting with action verbs are descriptions, not titles
-    if re.match(r"(?:developed|built|created|designed|implemented|worked|led|managed|used|utilized)\b", line, re.IGNORECASE):
+    if _ACTION_VERBS.match(line):
         return False
-    # Short lines (≤ 70 chars) that aren't pure sentences (no mid-sentence lowercase start)
+    # Bullet continuation lines
+    if line.startswith(("•", "*", "-", "–", "·")):
+        return False
+    # Likely description: ends with period/comma or contains common sentence words
+    if line.endswith((".","!","?",",")):
+        return False
+    if re.search(r"\b(?:using|with|for|from|that|which|by|to|and|the)\b", line, re.I) and len(line) > 30:
+        return False
     words = line.split()
-    if len(words) <= 8:
-        return True
-    return False
+    # Title: 1-6 words, not a sentence
+    return 1 <= len(words) <= 6
+
+
+def _extract_tech_from_parens(name: str) -> tuple[str, list[str]]:
+    """Pull tech from parens/brackets in project name."""
+    tech: list[str] = []
+    for m in re.finditer(r"[\(\[]([\w\s,./|+#\-]+)[\)\]]", name):
+        candidates = [t.strip() for t in re.split(r"[,|/]", m.group(1)) if t.strip()]
+        good = [c for c in candidates if 1 <= len(c) <= 25 and not re.search(r"\b(?:and|the|for|with|a|an|in|of)\b", c, re.I)]
+        tech.extend(good)
+        name = name[: m.start()] + name[m.end():]
+    return name.strip(" |-–:").strip(), tech
 
 
 def _parse_projects(sections: dict) -> list[dict]:
@@ -354,78 +383,101 @@ def _parse_projects(sections: dict) -> list[dict]:
     if not text:
         return []
 
-    # Strategy 1: blank-line separated (most common)
-    raw_blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    # Strip stray section headers that bled into the projects section
+    text = re.sub(
+        r"(?im)^(?:work\s+)?experience|education(?:al\s+background)?|skills?|certifications?|summary|objective|awards?\s*$",
+        "", text,
+    ).strip()
 
-    # Strategy 2: if only 1 block, split on bullet points or numbered list
-    if len(raw_blocks) <= 1:
-        raw_blocks = [b.strip() for b in re.split(r"\n(?=[\•\*\-]\s|\d+[\.\)])", text) if b.strip()]
+    # ── Strategy A: blank-line separated ────────────────────────────────
+    blocks_a = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
 
-    # Strategy 3: if still 1 block, split whenever a title-like line follows a desc line
-    if len(raw_blocks) <= 1:
-        lines = text.split("\n")
-        raw_blocks = []
+    # ── Strategy B: bullet / numbered list ───────────────────────────────
+    blocks_b: list[str] = []
+    if len(blocks_a) <= 1:
+        blocks_b = [b.strip() for b in re.split(r"\n(?=\s*[\•\*\-–·]\s+|\s*\d+[\.\)]\s+)", text) if b.strip()]
+
+    # ── Strategy C: state-machine on title vs. description lines ─────────
+    blocks_c: list[str] = []
+    if len(blocks_a) <= 1 and len(blocks_b) <= 1:
+        lines = [l.rstrip() for l in text.split("\n")]
         current: list[str] = []
-        prev_was_desc = False
+        prev_was_content = False
         for line in lines:
             stripped = line.strip()
             if not stripped:
-                prev_was_desc = False
+                prev_was_content = False
                 continue
-            is_title = _looks_like_project_title(stripped)
-            if is_title and prev_was_desc and current:
-                raw_blocks.append("\n".join(current))
+            is_title = _is_project_title(stripped)
+            if is_title and prev_was_content and current:
+                blocks_c.append("\n".join(current))
                 current = []
             current.append(stripped)
-            prev_was_desc = not is_title
+            prev_was_content = True
         if current:
-            raw_blocks.append("\n".join(current))
+            blocks_c.append("\n".join(current))
 
-    entries = []
+    # Pick the strategy that gives the most blocks
+    raw_blocks = max([blocks_a, blocks_b, blocks_c], key=len)
+    if not raw_blocks:
+        raw_blocks = [text]
+
+    entries: list[dict] = []
+    seen_names: set[str] = set()
+
     for block in raw_blocks:
-        lines = [l.strip().lstrip("•*-–0123456789.)").strip() for l in block.split("\n") if l.strip()]
+        # Clean leading bullets/numbers from each line
+        lines = [
+            re.sub(r"^\s*[\•\*\-–·]\s*|^\s*\d+[\.\)]\s*", "", l).strip()
+            for l in block.split("\n") if l.strip()
+        ]
         if not lines:
             continue
 
-        name_line = lines[0].strip()
-        name_line = re.sub(r"^\d+[\.\)]\s*", "", name_line).strip()
+        name_line = lines[0]
         remaining = lines[1:]
 
+        # Extract tech from explicit label line
         tech: list[str] = []
         desc_lines: list[str] = []
-
         for line in remaining:
-            tech_match = re.match(
-                r"(?:tech(?:nologies)?|stack|built\s+with|tools?)\s*[:\-]\s*(.+)",
-                line, re.IGNORECASE,
-            )
-            if tech_match:
-                tech = [t.strip() for t in re.split(r"[,|/]", tech_match.group(1)) if t.strip()]
+            tm = _TECH_LABEL.match(line)
+            if tm:
+                rest = line[tm.end():].strip()
+                tech = [t.strip() for t in re.split(r"[,|/]", rest) if t.strip()]
             else:
                 desc_lines.append(line)
 
-        # Parens in name → tech (e.g. "JobPilot (FastAPI, React)")
+        # Extract tech from parens/brackets in name
         if not tech:
-            m = re.search(r"\(([^)]{3,80})\)", name_line)
-            if m:
-                candidates = [t.strip() for t in re.split(r"[,|/]", m.group(1)) if t.strip()]
-                tech = [c for c in candidates if len(c) <= 30 and not re.search(r"\b(?:and|the|for|with|a|an)\b", c, re.I)]
-                name_line = (name_line[: m.start()] + name_line[m.end():]).strip(" |-–").strip()
+            name_line, tech = _extract_tech_from_parens(name_line)
 
-        # Pipe separator: "Project Name | Company" or "Project | Tech"
+        # Pipe separator "Name | Tech, Tech"
         if " | " in name_line and not tech:
             parts = name_line.split(" | ", 1)
             name_line = parts[0].strip()
             tech = [t.strip() for t in parts[1].split(",") if t.strip()]
 
-        desc = " ".join(desc_lines)[:600] if desc_lines else None
+        # Also check first desc line for parens tech if still empty
+        if not tech and desc_lines:
+            _, tech2 = _extract_tech_from_parens(desc_lines[0])
+            if tech2:
+                tech = tech2
 
-        if name_line and len(name_line) > 1:
-            entries.append({
-                "name": name_line[:120],
-                "description": desc,
-                "tech": tech,
-            })
+        name_clean = name_line.strip()
+        if not name_clean or len(name_clean) < 2:
+            continue
+        norm = name_clean.lower()
+        if norm in seen_names:
+            continue
+        seen_names.add(norm)
+
+        desc = " ".join(desc_lines)[:600] if desc_lines else None
+        entries.append({
+            "name": name_clean[:120],
+            "description": desc,
+            "tech": tech,
+        })
 
     return entries[:20]
 

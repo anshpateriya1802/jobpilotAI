@@ -1,5 +1,6 @@
 import re
 from typing import Optional
+from urllib.parse import urlparse
 
 import jobspy
 
@@ -7,6 +8,58 @@ from backend.models.job import JobSource
 from backend.schemas.job import JobCreate
 from backend.scraper.base import BaseProvider, ScrapeConfig, ScrapeResult
 from backend.scraper.registry import register
+
+# Map domain keywords → jobspy site_name values
+_DOMAIN_TO_JOBSPY: dict[str, str] = {
+    "linkedin": "linkedin",
+    "indeed": "indeed",
+    "glassdoor": "glassdoor",
+    "ziprecruiter": "zip_recruiter",
+    "zip_recruiter": "zip_recruiter",
+    "google": "google",
+}
+
+# Domains handled by dedicated scrapers (not jobspy, not generic HTTP)
+_DEDICATED_SCRAPERS: dict[str, str] = {
+    "naukri": "naukri",
+    "shine": "shine",
+    "monster": "monster",
+    "foundit": "foundit",
+}
+
+DEFAULT_SITES = ["indeed", "linkedin", "glassdoor", "zip_recruiter"]
+
+
+def _resolve_custom_sites(custom_urls: list[str]) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Return (jobspy_site_names, generic_urls, [(dedicated_scraper_name, url)])."""
+    jobspy_sites: list[str] = []
+    generic_urls: list[str] = []
+    dedicated: list[tuple[str, str]] = []
+
+    for url in custom_urls:
+        domain = urlparse(url).netloc.lower().lstrip("www.")
+        # Check jobspy-supported
+        jobspy_match = None
+        for key, name in _DOMAIN_TO_JOBSPY.items():
+            if key in domain:
+                jobspy_match = name
+                break
+        if jobspy_match:
+            if jobspy_match not in jobspy_sites:
+                jobspy_sites.append(jobspy_match)
+            continue
+        # Check dedicated scrapers
+        dedicated_match = None
+        for key, scraper in _DEDICATED_SCRAPERS.items():
+            if key in domain:
+                dedicated_match = scraper
+                break
+        if dedicated_match:
+            dedicated.append((dedicated_match, url))
+        else:
+            generic_urls.append(url)
+
+    return jobspy_sites, generic_urls, dedicated
 
 _SOURCE_MAP = {
     "linkedin": JobSource.LINKEDIN,
@@ -79,14 +132,19 @@ def scrape_sync(
     job_type: Optional[str] = None,
     experience_level: Optional[str] = None,
     hours_old: Optional[int] = None,
+    custom_site_urls: Optional[list[str]] = None,
 ) -> list[JobCreate]:
     """Blocking call — run in a thread executor from async context."""
     search_term = query
     if experience_level:
         search_term = f"{experience_level} {query}"
 
+    # Build site list: defaults + user's mapped custom sites (deduplicated)
+    extra_jobspy, generic_urls, dedicated_scrapers = _resolve_custom_sites(custom_site_urls or [])
+    site_names = list(dict.fromkeys(DEFAULT_SITES + extra_jobspy))
+
     kwargs: dict = dict(
-        site_name=["indeed", "linkedin", "glassdoor", "zip_recruiter"],
+        site_name=site_names,
         search_term=search_term,
         location=location or "",
         results_wanted=results_wanted,
@@ -108,6 +166,76 @@ def scrape_sync(
         job = _row_to_job(row.to_dict())
         if job:
             jobs.append(job)
+
+    # Dedicated scrapers (Naukri, etc.)
+    for scraper_name, url in dedicated_scrapers:
+        if scraper_name == "naukri":
+            from backend.scraper.providers.naukri_provider import scrape_naukri
+            jobs.extend(scrape_naukri(query, location, results_wanted=min(results_wanted, 20)))
+
+    # Generic HTTP scrape for truly unsupported sites
+    if generic_urls:
+        jobs.extend(_generic_scrape(query, generic_urls))
+
+    return jobs
+
+
+def _generic_scrape(query: str, urls: list[str]) -> list[JobCreate]:
+    """Best-effort scrape of arbitrary job site URLs — extracts any job-like cards found."""
+    try:
+        import requests
+        from bs4 import BeautifulSoup
+    except ImportError:
+        return []
+
+    jobs: list[JobCreate] = []
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; JobPilotBot/1.0)"}
+
+    for base_url in urls:
+        try:
+            domain = urlparse(base_url).netloc
+            # Try appending query as search param
+            search_url = f"{base_url.rstrip('/')}/jobs?q={query.replace(' ', '+')}"
+            resp = requests.get(search_url, headers=headers, timeout=10)
+            if resp.status_code != 200:
+                resp = requests.get(base_url, headers=headers, timeout=10)
+            soup = BeautifulSoup(resp.text, "html.parser")
+
+            # Heuristic: find elements that look like job listings
+            for el in soup.find_all(["article", "li", "div"], limit=50):
+                text = el.get_text(separator=" ", strip=True)
+                # Skip tiny or huge blocks
+                if len(text) < 40 or len(text) > 2000:
+                    continue
+                # Must contain job-like words
+                if not re.search(r"\b(?:engineer|developer|designer|manager|analyst|intern|position|role|job)\b", text, re.I):
+                    continue
+                # Try to find a link
+                link = el.find("a", href=True)
+                href = link["href"] if link else None
+                if href and not href.startswith("http"):
+                    href = base_url.rstrip("/") + "/" + href.lstrip("/")
+
+                # First line as title
+                lines = [l.strip() for l in text.split("\n") if l.strip()]
+                title = lines[0][:120] if lines else "Job Listing"
+
+                jobs.append(JobCreate(
+                    title=title,
+                    company=domain,
+                    location=None,
+                    description=text[:500],
+                    source=JobSource.OTHER,
+                    source_url=href,
+                    source_id=None,
+                    is_remote=False,
+                    raw_data={"scraped_from": base_url},
+                ))
+                if len(jobs) >= 10:
+                    break
+        except Exception:
+            continue
+
     return jobs
 
 

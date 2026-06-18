@@ -1,6 +1,7 @@
 import enum
+from datetime import datetime
 
-from sqlalchemy import Boolean, Enum, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.models.base import AuditMixin, Base, UUIDMixin, VersionMixin
@@ -34,3 +35,11 @@ class User(UUIDMixin, AuditMixin, VersionMixin, Base):
     years_of_experience: Mapped[int] = mapped_column(nullable=True)
     resume_path: Mapped[str] = mapped_column(String(2048), nullable=True)
     resume_text: Mapped[str] = mapped_column(Text, nullable=True)
+    # JSON array of {name, url} objects — per-user custom scrape sites
+    custom_job_sites: Mapped[str] = mapped_column(Text, nullable=True)
+
+    # Gmail OAuth tokens
+    gmail_access_token: Mapped[str] = mapped_column(Text, nullable=True)
+    gmail_refresh_token: Mapped[str] = mapped_column(Text, nullable=True)
+    gmail_token_expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    gmail_last_sync: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -44,6 +44,8 @@ class Application(UUIDMixin, AuditMixin, VersionMixin, Base):
     notes: Mapped[str] = mapped_column(Text, nullable=True)
     match_score: Mapped[float] = mapped_column(nullable=True)
     celery_task_id: Mapped[str] = mapped_column(String(255), nullable=True)
+    # JSON array of {id, subject, from, date, snippet, gmail_url} found via Gmail sync
+    email_threads: Mapped[str] = mapped_column(Text, nullable=True)
 
     user: Mapped["User"] = relationship("User")
     job: Mapped["Job"] = relationship("Job", back_populates="applications")
