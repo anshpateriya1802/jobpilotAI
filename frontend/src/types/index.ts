@@ -6,6 +6,13 @@ export interface User {
   is_active: boolean;
   is_verified: boolean;
   created_at: string;
+  phone: string | null;
+  headline: string | null;
+  location: string | null;
+  linkedin_url: string | null;
+  resume_url: string | null;
+  years_of_experience: number | null;
+  has_resume: boolean;
 }
 
 export interface Job {
@@ -22,6 +29,7 @@ export interface Job {
   source_url: string | null;
   is_remote: boolean;
   skills_required: string[] | null;
+  raw_data: { contact_emails?: string[]; contact_phones?: string[]; [k: string]: any } | null;
   status: "active" | "closed" | "expired";
   created_at: string;
   updated_at: string;
@@ -36,6 +44,7 @@ export interface Application {
   resume_url: string | null;
   notes: string | null;
   match_score: number | null;
+  celery_task_id: string | null;
   created_at: string;
   updated_at: string;
   job: Job | null;

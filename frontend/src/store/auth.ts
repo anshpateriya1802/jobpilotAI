@@ -9,10 +9,12 @@ interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
   isLoading: boolean;
+  _hydrated: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, fullName?: string) => Promise<void>;
   logout: () => void;
   fetchMe: () => Promise<void>;
+  setHydrated: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -22,21 +24,31 @@ export const useAuthStore = create<AuthState>()(
       accessToken: null,
       refreshToken: null,
       isLoading: false,
+      _hydrated: false,
+
+      setHydrated: () => set({ _hydrated: true }),
 
       login: async (email, password) => {
         set({ isLoading: true });
-        const { data } = await api.post("/auth/login", { email, password });
-        localStorage.setItem("access_token", data.access_token);
-        localStorage.setItem("refresh_token", data.refresh_token);
-        set({ accessToken: data.access_token, refreshToken: data.refresh_token, isLoading: false });
-        await get().fetchMe();
+        try {
+          const { data } = await api.post("/auth/login", { email, password });
+          localStorage.setItem("access_token", data.access_token);
+          localStorage.setItem("refresh_token", data.refresh_token);
+          set({ accessToken: data.access_token, refreshToken: data.refresh_token });
+          await get().fetchMe();
+        } finally {
+          set({ isLoading: false });
+        }
       },
 
       register: async (email, password, fullName) => {
         set({ isLoading: true });
-        await api.post("/auth/register", { email, password, full_name: fullName });
-        set({ isLoading: false });
-        await get().login(email, password);
+        try {
+          await api.post("/auth/register", { email, password, full_name: fullName });
+          await get().login(email, password);
+        } finally {
+          set({ isLoading: false });
+        }
       },
 
       logout: () => {
@@ -50,6 +62,17 @@ export const useAuthStore = create<AuthState>()(
         set({ user: data });
       },
     }),
-    { name: "auth-store", partialize: (s) => ({ accessToken: s.accessToken, refreshToken: s.refreshToken }) }
+    {
+      name: "auth-store",
+      // Persist tokens + user so restore is instant on refresh
+      partialize: (s) => ({
+        accessToken: s.accessToken,
+        refreshToken: s.refreshToken,
+        user: s.user,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHydrated();
+      },
+    }
   )
 );

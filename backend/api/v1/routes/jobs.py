@@ -1,18 +1,34 @@
+import asyncio
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel
 
 from backend.api.v1.dependencies import get_current_user
 from backend.db.dependencies import get_db
 from backend.models.job import JobStatus
-from backend.models.user import User, UserRole
+from backend.models.user import User
 from backend.repositories.job import JobRepository
 from backend.schemas.job import JobCreate, JobListResponse, JobResponse, JobUpdate
 from backend.services.job import JobService
 from sqlalchemy.ext.asyncio import AsyncSession
 
+
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
+
+_executor = ThreadPoolExecutor(max_workers=4)
+
+
+class ScrapeRequest(BaseModel):
+    query: str
+    location: Optional[str] = None
+    results_wanted: int = 20
+    is_remote: Optional[bool] = None
+    job_type: Optional[str] = None        # fulltime | parttime | internship | contract
+    experience_level: Optional[str] = None  # prepended to query
+    hours_old: Optional[int] = None       # 24 | 72 | 168 | 720
 
 
 def get_job_service(db: AsyncSession = Depends(get_db)) -> JobService:
@@ -37,6 +53,34 @@ async def list_jobs(
         items=[JobResponse.model_validate(j) for j in jobs],
         total=total, skip=skip, limit=limit,
     )
+
+
+@router.post("/scrape", response_model=JobListResponse)
+async def scrape_jobs(
+    req: ScrapeRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> JobListResponse:
+    """Scrape jobs from all sources for a query, upsert to DB, return results."""
+    from backend.scraper.providers.jobspy_provider import scrape_sync
+
+    loop = asyncio.get_event_loop()
+    job_list: list[JobCreate] = await loop.run_in_executor(
+        _executor,
+        lambda: scrape_sync(
+            req.query, req.location, req.results_wanted,
+            req.is_remote, req.job_type, req.experience_level,
+            req.hours_old,
+        ),
+    )
+
+    job_service = JobService(JobRepository(db))
+    saved: list[JobResponse] = []
+    for job_in in job_list:
+        job, _ = await job_service.upsert_from_scrape(job_in)
+        saved.append(JobResponse.model_validate(job))
+
+    return JobListResponse(items=saved, total=len(saved), skip=0, limit=len(saved))
 
 
 @router.get("/{job_id}", response_model=JobResponse)

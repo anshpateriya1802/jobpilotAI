@@ -9,21 +9,33 @@ const navItems = [
   { href: "/dashboard", label: "Overview" },
   { href: "/dashboard/jobs", label: "Jobs" },
   { href: "/dashboard/applications", label: "Applications" },
+  { href: "/dashboard/profile", label: "Profile" },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { user, accessToken, logout, fetchMe } = useAuthStore();
+  const { user, accessToken, logout, fetchMe, _hydrated } = useAuthStore();
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
+    // Wait for Zustand to rehydrate from localStorage before making auth decisions
+    if (!_hydrated) return;
+
     if (!accessToken) {
       router.push("/login");
       return;
     }
-    if (!user) fetchMe().catch(() => router.push("/login"));
-  }, [accessToken]);
+    // Token present but user not loaded — re-fetch (token may have been valid in storage)
+    if (!user) {
+      fetchMe().catch(() => {
+        logout();
+        router.push("/login");
+      });
+    }
+  }, [_hydrated, accessToken]);
 
+  // Show nothing until hydration complete — prevents flash-redirect to login
+  if (!_hydrated) return null;
   if (!accessToken) return null;
 
   return (

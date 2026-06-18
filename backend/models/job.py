@@ -36,12 +36,16 @@ class Job(UUIDMixin, AuditMixin, VersionMixin, Base):
     salary_max: Mapped[int] = mapped_column(Integer, nullable=True)
     salary_currency: Mapped[str] = mapped_column(String(10), nullable=True, default="USD")
     source: Mapped[JobSource] = mapped_column(
-        Enum(JobSource, name="jobsource"), nullable=False, default=JobSource.MANUAL
+        Enum(JobSource, name="jobsource", values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        default=JobSource.MANUAL,
     )
     source_url: Mapped[str] = mapped_column(String(2048), nullable=True, unique=True)
     source_id: Mapped[str] = mapped_column(String(255), nullable=True, index=True)
     status: Mapped[JobStatus] = mapped_column(
-        Enum(JobStatus, name="jobstatus"), nullable=False, default=JobStatus.ACTIVE
+        Enum(JobStatus, name="jobstatus", values_callable=lambda x: [e.value for e in x]),
+        nullable=False,
+        default=JobStatus.ACTIVE,
     )
     is_remote: Mapped[bool] = mapped_column(default=False, nullable=False)
     skills_required: Mapped[list] = mapped_column(ARRAY(String), nullable=True)

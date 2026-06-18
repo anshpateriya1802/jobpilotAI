@@ -28,14 +28,37 @@ class UserUpdate(BaseModel):
     password: Optional[str] = None
 
 
+class UserProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    headline: Optional[str] = None
+    location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    resume_url: Optional[str] = None
+    years_of_experience: Optional[int] = None
+
+
 class UserResponse(UserBase):
     id: uuid.UUID
     role: UserRole
     is_active: bool
     is_verified: bool
     created_at: datetime
+    phone: Optional[str] = None
+    headline: Optional[str] = None
+    location: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    resume_url: Optional[str] = None
+    years_of_experience: Optional[int] = None
+    has_resume: bool = False
 
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def model_validate(cls, obj, **kwargs):
+        instance = super().model_validate(obj, **kwargs)
+        instance.has_resume = bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None))
+        return instance
 
 
 class TokenResponse(BaseModel):

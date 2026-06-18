@@ -1,15 +1,30 @@
-from fastapi import APIRouter, Depends, status
+import shutil
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.v1.dependencies import get_auth_service, get_current_user
+from backend.db.dependencies import get_db
 from backend.models.user import User
+from backend.repositories.user import UserRepository
 from backend.schemas.user import (
     LoginRequest,
     RefreshRequest,
     TokenResponse,
     UserCreate,
+    UserProfileUpdate,
     UserResponse,
 )
 from backend.services.auth import AuthService
+from backend.services.resume_parser import extract_text
+
+RESUME_DIR = Path("/tmp/jobpilot_resumes")
+RESUME_DIR.mkdir(exist_ok=True)
+
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc"}
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -42,3 +57,66 @@ async def refresh_token(
 @router.get("/me", response_model=UserResponse)
 async def get_me(current_user: User = Depends(get_current_user)) -> UserResponse:
     return UserResponse.model_validate(current_user)
+
+
+@router.patch("/profile", response_model=UserResponse)
+async def update_profile(
+    profile_in: UserProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserResponse:
+    user_repo = UserRepository(db)
+    updated = await user_repo.update(current_user, profile_in.model_dump(exclude_none=True))
+    return UserResponse.model_validate(updated)
+
+
+@router.post("/resume", response_model=UserResponse)
+async def upload_resume(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserResponse:
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only PDF and DOCX allowed. Got: {ext or 'unknown'}",
+        )
+
+    dest = RESUME_DIR / f"{current_user.id}{ext}"
+    with dest.open("wb") as f:
+        shutil.copyfileobj(file.file, f)
+
+    try:
+        resume_text = extract_text(str(dest))
+    except Exception:
+        resume_text = ""
+
+    user_repo = UserRepository(db)
+    updated = await user_repo.update(
+        current_user,
+        {"resume_path": str(dest), "resume_text": resume_text},
+    )
+    return UserResponse.model_validate(updated)
+
+
+@router.get("/resume/parsed")
+async def get_parsed_resume(current_user: User = Depends(get_current_user)) -> dict:
+    if not current_user.resume_text:
+        raise HTTPException(status_code=404, detail="No resume uploaded or parsed yet")
+    from backend.services.resume_parser import parse_resume
+    data = parse_resume(current_user.resume_text)
+    preview = (current_user.resume_text or "")[:800]
+    return {"parsed": data, "raw_text_preview": preview}
+
+
+@router.get("/resume")
+async def download_resume(current_user: User = Depends(get_current_user)):
+    if not current_user.resume_path:
+        raise HTTPException(status_code=404, detail="No resume uploaded")
+    path = Path(current_user.resume_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Resume file not found")
+    ext = path.suffix.lower()
+    media = "application/pdf" if ext == ".pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    return FileResponse(str(path), media_type=media, filename=f"resume{ext}")

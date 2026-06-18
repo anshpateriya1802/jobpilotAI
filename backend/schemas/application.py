@@ -31,6 +31,7 @@ class ApplicationResponse(BaseModel):
     resume_url: Optional[str] = None
     notes: Optional[str] = None
     match_score: Optional[float] = None
+    celery_task_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     job: Optional[JobResponse] = None

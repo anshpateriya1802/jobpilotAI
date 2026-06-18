@@ -37,10 +37,11 @@ class ApplicationService:
         if existing:
             raise ConflictError("Already applied to this job")
 
-        return await self.application_repo.create({
+        app = await self.application_repo.create({
             "user_id": user_id,
             **app_in.model_dump(),
         })
+        return await self.application_repo.get_with_job(app.id)
 
     async def get(self, application_id: uuid.UUID, user_id: uuid.UUID) -> Application:
         app = await self.application_repo.get_with_job(application_id)

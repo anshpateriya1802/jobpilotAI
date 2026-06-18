@@ -9,6 +9,7 @@ celery_app = Celery(
     include=[
         "backend.workers.tasks.scraping",
         "backend.workers.tasks.ai_parsing",
+        "backend.workers.tasks.auto_apply",
     ],
 )
 

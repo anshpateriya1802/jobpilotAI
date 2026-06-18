@@ -41,6 +41,7 @@ class JobResponse(JobBase):
     id: uuid.UUID
     status: JobStatus
     source_id: Optional[str] = None
+    raw_data: Optional[dict] = None
     created_at: datetime
     updated_at: datetime
 

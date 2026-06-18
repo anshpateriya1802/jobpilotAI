@@ -37,3 +37,39 @@ export function useDeleteApplication() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["applications"] }),
   });
 }
+
+export interface AutoApplyResult {
+  status: "started" | "needs_info";
+  missing_fields: { field: string; label: string }[];
+  application?: Application;
+}
+
+export function useAutoApply() {
+  const qc = useQueryClient();
+  return useMutation<AutoApplyResult, Error, { applicationId: string; extra_fields?: Record<string, string> }>({
+    mutationFn: ({ applicationId, extra_fields }) =>
+      api.post(`/applications/${applicationId}/auto-apply`, { extra_fields }).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["applications"] }),
+  });
+}
+
+export function useCancelAutoApply() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (applicationId: string) =>
+      api.delete(`/applications/${applicationId}/auto-apply`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["applications"] }),
+  });
+}
+
+export function useApplicationScreenshots(applicationId: string | null) {
+  return useQuery<{ screenshots: string[]; application_id: string }>({
+    queryKey: ["screenshots", applicationId],
+    queryFn: async () => {
+      const { data } = await api.get(`/applications/${applicationId}/screenshots`);
+      return data;
+    },
+    enabled: !!applicationId,
+    refetchInterval: 3000,
+  });
+}
