@@ -63,19 +63,46 @@ class UserResponse(UserBase):
 
     model_config = {"from_attributes": True}
 
+    @field_validator("custom_job_sites", mode="before")
+    @classmethod
+    def parse_custom_job_sites(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except Exception:
+                return []
+        return v
+
+    @field_validator("gmail_connected", mode="before")
+    @classmethod
+    def coerce_gmail_connected(cls, v):
+        if v is None:
+            return False
+        return bool(v)
+
     @classmethod
     def model_validate(cls, obj, **kwargs):
-        instance = super().model_validate(obj, **kwargs)
-        instance.has_resume = bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None))
-        raw = getattr(obj, "custom_job_sites", None)
-        if raw:
-            try:
-                instance.custom_job_sites = [CustomJobSite(**s) for s in json.loads(raw)]
-            except Exception:
-                instance.custom_job_sites = []
-        instance.gmail_connected = bool(getattr(obj, "gmail_refresh_token", None))
-        instance.gmail_last_sync = getattr(obj, "gmail_last_sync", None)
-        return instance
+        # Inject derived/computed fields before Pydantic validates
+        if hasattr(obj, "__dict__") or hasattr(obj, "__mapper__"):
+            kwargs.setdefault("context", {})
+            # Pass extra attrs that don't exist as real columns
+            extra = {
+                "has_resume": bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None)),
+                "gmail_connected": bool(getattr(obj, "gmail_refresh_token", None)),
+            }
+            # Build a wrapper so Pydantic sees these attrs
+            class _Proxy:
+                def __init__(self, inner, overrides):
+                    self._inner = inner
+                    self._overrides = overrides
+                def __getattr__(self, name):
+                    if name in self._overrides:
+                        return self._overrides[name]
+                    return getattr(self._inner, name)
+            obj = _Proxy(obj, extra)
+        return super().model_validate(obj, **kwargs)
 
 
 class TokenResponse(BaseModel):

@@ -316,6 +316,29 @@ function JobDetailModal({
             </div>
           )}
 
+          {/* Gmail email threads */}
+          {emailThreads.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
+                <svg className="w-3.5 h-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
+                Emails from company ({emailThreads.length})
+              </p>
+              <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                {emailThreads.map((t: any) => (
+                  <a key={t.id} href={t.gmail_url} target="_blank" rel="noopener noreferrer"
+                    className="block p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] transition-all group">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-medium text-white/70 group-hover:text-white/90 truncate">{t.subject}</p>
+                      <span className="text-xs text-white/25 shrink-0">{new Date(t.date).toLocaleDateString()}</span>
+                    </div>
+                    <p className="text-xs text-white/30 truncate mt-0.5">{t.from_}</p>
+                    <p className="text-xs text-white/25 line-clamp-1 mt-0.5">{t.snippet}</p>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           <DialogFooter showCloseButton>
             {job.source_url && (
               <a href={job.source_url} target="_blank" rel="noopener noreferrer">
@@ -327,7 +350,33 @@ function JobDetailModal({
                 {createApp.isPending ? "Saving…" : "Save Job"}
               </Button>
             )}
-            {savedAppId && !isApplied && !isApplying && (
+            {/* Bidirectional status navigation */}
+            {savedAppId && prev && !isApplying && (
+              <Button size="sm" variant="ghost" onClick={handleGoBack} disabled={updateApp.isPending}
+                className="text-white/40 hover:text-white/70">
+                ← {prev}
+              </Button>
+            )}
+            {savedAppId && next && (
+              <Button size="sm" variant="outline" onClick={handleAdvance} disabled={updateApp.isPending}>
+                → {next}
+              </Button>
+            )}
+            {/* Reject offer */}
+            {savedAppId && isOffer && (
+              <Button size="sm" variant="ghost" onClick={handleReject} disabled={updateApp.isPending}
+                className="text-red-400 hover:bg-red-500/10 hover:text-red-300">
+                Reject Offer
+              </Button>
+            )}
+            {/* Withdraw */}
+            {savedAppId && !isTerminal && !isApplying && (
+              <Button size="sm" variant="ghost" onClick={handleWithdraw} disabled={updateApp.isPending}
+                className="text-white/25 hover:text-white/50">
+                Withdraw
+              </Button>
+            )}
+            {savedAppId && !isApplied && !isApplying && !isTerminal && (
               <>
                 <Button
                   variant="outline"
@@ -350,7 +399,7 @@ function JobDetailModal({
               </>
             )}
             {isApplied && (
-              <span className="text-green-600 font-medium text-sm flex items-center gap-1">✓ Applied</span>
+              <span className="text-emerald-400 font-medium text-sm flex items-center gap-1">✓ Applied</span>
             )}
           </DialogFooter>
         </DialogContent>
@@ -520,7 +569,11 @@ export default function JobsPage() {
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
 
   const { data: customSites = [] } = useCustomSites();
-  const { data, isLoading: listLoading } = useJobs({ q: activeSearch || undefined, limit: 100 });
+  // scrapeResult holds the directly-returned jobs from the last scrape.
+  // We show these immediately instead of waiting for the DB GET query,
+  // which races with the session commit on the backend.
+  const [scrapeResult, setScrapeResult] = useState<PaginatedResponse<Job> | null>(null);
+  const { data: listData, isLoading: listLoading } = useJobs({ q: activeSearch || undefined, limit: 100 });
 
   const scrape = useMutation<PaginatedResponse<Job>, Error, void>({
     mutationFn: async () => {
@@ -532,19 +585,22 @@ export default function JobsPage() {
         job_type: jobType || undefined,
         experience_level: experienceRange || undefined,
         hours_old: hoursOld || undefined,
-        // User's custom sites auto-included server-side; pass nothing extra
       });
       return data;
     },
     onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      toast.success(`Found ${result.total} jobs`);
+      setScrapeResult(result);
       setActiveSearch(query.trim());
+      toast.success(`Found ${result.total} jobs`);
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || "Scrape failed");
     },
   });
+
+  // Use scrape results directly (bypasses the commit-before-GET race condition).
+  // Fall back to DB query results only when no scrape has run yet.
+  const data = scrapeResult ?? listData;
 
   const handleSearch = () => {
     if (!query.trim()) return;

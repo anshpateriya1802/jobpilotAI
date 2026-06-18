@@ -16,7 +16,6 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Application, ApplicationStatus, EmailThread, Job } from "@/types";
 
 const STATUS_COLORS: Record<ApplicationStatus, string> = {

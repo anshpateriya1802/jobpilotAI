@@ -70,7 +70,7 @@ _SECTION_HEADERS = {
         re.IGNORECASE,
     ),
     "skills": re.compile(
-        r"^\s*(?:technical\s+)?skills?|technologies|competenc(?:ies|y)|tools?(?:\s+&\s+technologies)?|tech(?:nical)?\s+stack",
+        r"^\s*(?:technical\s+)?skills?\b|technologies\b|competenc(?:ies|y)|tools?\b(?:\s+&\s+technologies)?|tech(?:nical)?\s+stack",
         re.IGNORECASE,
     ),
     "projects": re.compile(
@@ -341,30 +341,37 @@ _ACTION_VERBS = re.compile(
     re.IGNORECASE,
 )
 _TECH_LABEL = re.compile(
-    r"^(?:tech(?:nologies)?|stack|built\s+with|tools?|languages?|frameworks?|description)\s*[:\-]",
+    r"^(?:tech(?:nologies|\s+stack)?|stack|built\s+with|tools?|languages?|frameworks?|description)\s*[:\-]",
+    re.IGNORECASE,
+)
+
+
+_DATE_IN_LINE = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b.*\b(?:20\d{2}|19\d{2})\b"
+    r"|\b(?:20\d{2}|19\d{2})\b\s*[-–]\s*\b(?:20\d{2}|19\d{2}|Present|Current|Now)\b",
     re.IGNORECASE,
 )
 
 
 def _is_project_title(line: str) -> bool:
     line = line.strip()
-    if not line or len(line) > 90:
+    if not line or len(line) > 130:
         return False
     if _TECH_LABEL.match(line):
         return False
     if _ACTION_VERBS.match(line):
         return False
-    # Bullet continuation lines
     if line.startswith(("•", "*", "-", "–", "·")):
         return False
-    # Likely description: ends with period/comma or contains common sentence words
     if line.endswith((".","!","?",",")):
         return False
+    # Lines with a trailing date range are project/experience title lines
+    if _DATE_IN_LINE.search(line):
+        return True
     if re.search(r"\b(?:using|with|for|from|that|which|by|to|and|the)\b", line, re.I) and len(line) > 30:
         return False
     words = line.split()
-    # Title: 1-6 words, not a sentence
-    return 1 <= len(words) <= 6
+    return 1 <= len(words) <= 8
 
 
 def _extract_tech_from_parens(name: str) -> tuple[str, list[str]]:
@@ -383,9 +390,10 @@ def _parse_projects(sections: dict) -> list[dict]:
     if not text:
         return []
 
-    # Strip stray section headers that bled into the projects section
+    # Strip stray section headers that bled into the projects section.
+    # Use \b so partial matches like "SkillCart" (starts with "skill") are not affected.
     text = re.sub(
-        r"(?im)^(?:work\s+)?experience|education(?:al\s+background)?|skills?|certifications?|summary|objective|awards?\s*$",
+        r"(?im)^\s*(?:(?:work\s+)?experience|education(?:al\s+background)?|skills?\b|certifications?|summary|objective|awards?)\s*$",
         "", text,
     ).strip()
 
@@ -393,13 +401,11 @@ def _parse_projects(sections: dict) -> list[dict]:
     blocks_a = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
 
     # ── Strategy B: bullet / numbered list ───────────────────────────────
-    blocks_b: list[str] = []
-    if len(blocks_a) <= 1:
-        blocks_b = [b.strip() for b in re.split(r"\n(?=\s*[\•\*\-–·]\s+|\s*\d+[\.\)]\s+)", text) if b.strip()]
+    blocks_b = [b.strip() for b in re.split(r"\n(?=\s*[\•\*\-–·]\s+|\s*\d+[\.\)]\s+)", text) if b.strip()]
 
     # ── Strategy C: state-machine on title vs. description lines ─────────
     blocks_c: list[str] = []
-    if len(blocks_a) <= 1 and len(blocks_b) <= 1:
+    if len(blocks_a) <= 1:
         lines = [l.rstrip() for l in text.split("\n")]
         current: list[str] = []
         prev_was_content = False
@@ -417,10 +423,12 @@ def _parse_projects(sections: dict) -> list[dict]:
         if current:
             blocks_c.append("\n".join(current))
 
-    # Pick the strategy that gives the most blocks
-    raw_blocks = max([blocks_a, blocks_b, blocks_c], key=len)
-    if not raw_blocks:
-        raw_blocks = [text]
+    # Priority: A (blank-line) > C (state-machine) > B (bullet-split)
+    # B can fragment individual project bullets into fake projects, so use it last.
+    raw_blocks = next(
+        (b for b in [blocks_a, blocks_c, blocks_b] if len(b) > 1),
+        blocks_a or blocks_c or blocks_b or [text],
+    )
 
     entries: list[dict] = []
     seen_names: set[str] = set()
@@ -464,7 +472,8 @@ def _parse_projects(sections: dict) -> list[dict]:
             if tech2:
                 tech = tech2
 
-        name_clean = name_line.strip()
+        # Strip trailing date range from project name
+        name_clean = _DATE_IN_LINE.sub("", name_line).strip(" |-–:")
         if not name_clean or len(name_clean) < 2:
             continue
         norm = name_clean.lower()

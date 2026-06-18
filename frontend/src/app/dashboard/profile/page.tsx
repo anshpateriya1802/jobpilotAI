@@ -2,8 +2,10 @@
 import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
+import { useGmailStatus, useGmailAuthUrl, useGmailSync, useGmailDisconnect } from "@/hooks/useGmail";
 
 type ParsedResume = {
   name: string | null;
@@ -103,7 +105,20 @@ function InputField({
 
 export default function ProfilePage() {
   const { user, fetchMe } = useAuthStore();
+  const searchParams = useSearchParams();
   const [saving, setSaving] = useState(false);
+
+  const { data: gmailStatus } = useGmailStatus();
+  const gmailAuthUrl = useGmailAuthUrl();
+  const gmailSync = useGmailSync();
+  const gmailDisconnect = useGmailDisconnect();
+
+  useEffect(() => {
+    if (searchParams.get("gmail") === "connected") {
+      toast.success("Gmail connected successfully");
+      fetchMe();
+    }
+  }, [searchParams]);
   const [form, setForm] = useState({
     full_name: "",
     phone: "",
@@ -407,6 +422,78 @@ export default function ProfilePage() {
           </div>
         </Panel>
       )}
+
+      {/* Gmail Integration */}
+      <Panel title="Gmail Integration">
+        <div className="space-y-4">
+          <p className="text-xs text-white/40 leading-relaxed">
+            Connect your Gmail so JobPilot can automatically scan for emails from companies you've applied to — interview invites, offers, rejections — and surface them directly in your applications.
+          </p>
+
+          {gmailStatus?.connected ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span className="text-sm text-emerald-400 font-medium">Gmail connected</span>
+                {gmailStatus.gmail_last_sync && (
+                  <span className="text-xs text-white/25 ml-auto">
+                    Last synced {new Date(gmailStatus.gmail_last_sync).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={async () => {
+                    try {
+                      const r = await gmailSync.mutateAsync();
+                      toast.success(`Sync done — ${r.emails_found} emails found`);
+                    } catch {
+                      toast.error("Sync failed");
+                    }
+                  }}
+                  disabled={gmailSync.isPending}
+                  className="text-xs px-3 py-2 rounded-lg bg-violet-500/10 text-violet-300 border border-violet-500/20 hover:bg-violet-500/20 transition-all disabled:opacity-50"
+                >
+                  {gmailSync.isPending ? "Syncing…" : "Sync now"}
+                </button>
+                <button
+                  onClick={async () => {
+                    await gmailDisconnect.mutateAsync();
+                    toast.success("Gmail disconnected");
+                    fetchMe();
+                  }}
+                  disabled={gmailDisconnect.isPending}
+                  className="text-xs px-3 py-2 rounded-lg bg-white/5 text-white/40 border border-white/[0.06] hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 transition-all"
+                >
+                  Disconnect
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              onClick={async () => {
+                try {
+                  const { url } = await gmailAuthUrl.mutateAsync();
+                  window.location.href = url;
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.detail ?? "Gmail not configured");
+                }
+              }}
+              disabled={gmailAuthUrl.isPending}
+              className="flex items-center gap-2 text-sm px-4 py-2.5 rounded-xl bg-white/5 border border-white/[0.08] text-white/60 hover:bg-white/[0.08] hover:text-white/80 transition-all disabled:opacity-50"
+            >
+              <svg className="w-4 h-4 text-red-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/>
+              </svg>
+              {gmailAuthUrl.isPending ? "Redirecting…" : "Connect Gmail"}
+            </button>
+          )}
+
+          <p className="text-xs text-white/20">
+            Read-only access — JobPilot never sends emails or modifies your inbox.
+          </p>
+        </div>
+      </Panel>
 
       {/* Account info */}
       <div className="px-1 space-y-1">
