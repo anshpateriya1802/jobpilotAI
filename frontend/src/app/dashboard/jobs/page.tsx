@@ -781,6 +781,7 @@ export default function JobsPage() {
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
   const [resultFilter, setResultFilter] = useState("");
   const [sortBy, setSortBy] = useState<"default" | "salary_asc" | "salary_desc" | "company">("default");
+  const [resultsWanted, setResultsWanted] = useState(20);
   const allPlatformKeys = PLATFORMS.map((p) => p.key);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
 
@@ -798,7 +799,7 @@ export default function JobsPage() {
       const { data } = await api.post("/jobs/scrape", {
         query: query.trim(),
         location: location.trim() || undefined,
-        results_wanted: 20,
+        results_wanted: resultsWanted,
         is_remote: isRemote ?? undefined,
         job_type: jobType || undefined,
         experience_level: experienceRange || undefined,
@@ -1108,6 +1109,16 @@ export default function JobsPage() {
           className={selectClass}
         >
           {DATE_POSTED.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+        </select>
+        <select
+          value={resultsWanted}
+          onChange={(e) => setResultsWanted(Number(e.target.value))}
+          className={selectClass}
+        >
+          <option value={10}>10 results</option>
+          <option value={20}>20 results</option>
+          <option value={40}>40 results</option>
+          <option value={60}>60 results</option>
         </select>
       </div>
 
