@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 import { useGmailStatus, useGmailAuthUrl, useGmailSync, useGmailDisconnect } from "@/hooks/useGmail";
+import { useLinkedInStatus, useLinkedInAuthUrl, useLinkedInSaveSession, useLinkedInDisconnect } from "@/hooks/useLinkedIn";
 
 type ParsedResume = {
   name: string | null;
@@ -113,10 +114,24 @@ export default function ProfilePage() {
   const gmailSync = useGmailSync();
   const gmailDisconnect = useGmailDisconnect();
 
+  const { data: linkedInStatus } = useLinkedInStatus();
+  const linkedInAuthUrl = useLinkedInAuthUrl();
+  const linkedInSaveSession = useLinkedInSaveSession();
+  const linkedInDisconnect = useLinkedInDisconnect();
+  const [liAtInput, setLiAtInput] = useState("");
+  const [showLiAtInput, setShowLiAtInput] = useState(false);
+
   useEffect(() => {
     if (searchParams.get("gmail") === "connected") {
       toast.success("Gmail connected successfully");
       fetchMe();
+    }
+    if (searchParams.get("linkedin") === "connected") {
+      toast.success("LinkedIn OAuth connected — profile synced");
+      fetchMe();
+    }
+    if (searchParams.get("linkedin") === "error") {
+      toast.error("LinkedIn connection failed — try again");
     }
   }, [searchParams]);
   const [form, setForm] = useState({
@@ -491,6 +506,134 @@ export default function ProfilePage() {
 
           <p className="text-xs text-white/20">
             Read-only access — JobPilot never sends emails or modifies your inbox.
+          </p>
+        </div>
+      </Panel>
+
+      {/* LinkedIn Integration */}
+      <Panel title="LinkedIn Integration">
+        <div className="space-y-4">
+          <p className="text-xs text-white/40 leading-relaxed">
+            Connect LinkedIn to search HR/recruiters at companies and send connection requests with a personalised referral message — directly from the job board.
+          </p>
+
+          {/* OAuth status */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              {linkedInStatus?.oauth_connected ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-blue-400" />
+                  <span className="text-sm text-blue-400 font-medium">OAuth connected</span>
+                  {linkedInStatus.name && (
+                    <span className="text-xs text-white/30 ml-1">({linkedInStatus.name})</span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-white/20" />
+                  <span className="text-sm text-white/40">OAuth not connected</span>
+                </>
+              )}
+            </div>
+
+            {!linkedInStatus?.oauth_connected && (
+              <button
+                onClick={async () => {
+                  try {
+                    await linkedInAuthUrl.mutateAsync();
+                  } catch (err: any) {
+                    toast.error(err?.response?.data?.detail ?? "LinkedIn OAuth not configured — set LINKEDIN_CLIENT_ID in .env");
+                  }
+                }}
+                disabled={linkedInAuthUrl.isPending}
+                className="flex items-center gap-2 text-sm px-4 py-2.5 rounded-xl bg-white/5 border border-white/[0.08] text-white/60 hover:bg-blue-500/10 hover:text-blue-300 hover:border-blue-500/20 transition-all disabled:opacity-50"
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-blue-400">
+                  <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/>
+                </svg>
+                Connect LinkedIn (OAuth)
+              </button>
+            )}
+          </div>
+
+          {/* Session cookie */}
+          <div className="border-t border-white/[0.06] pt-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {linkedInStatus?.session_connected ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                    <span className="text-sm text-emerald-400 font-medium">Session active (invite sending enabled)</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-amber-400" />
+                    <span className="text-sm text-amber-400 font-medium">Session not set (invite sending disabled)</span>
+                  </>
+                )}
+              </div>
+              {!linkedInStatus?.session_connected && (
+                <button
+                  onClick={() => setShowLiAtInput(v => !v)}
+                  className="text-xs text-white/40 hover:text-white/60 transition-colors"
+                >
+                  {showLiAtInput ? "Cancel" : "Add cookie →"}
+                </button>
+              )}
+            </div>
+
+            {showLiAtInput && !linkedInStatus?.session_connected && (
+              <div className="space-y-2">
+                <p className="text-xs text-white/30 leading-relaxed">
+                  Open LinkedIn in browser → DevTools (F12) → Application → Cookies → <code className="bg-white/5 px-1 rounded text-white/50">linkedin.com</code> → copy value of <code className="bg-white/5 px-1 rounded text-white/50">li_at</code>
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={liAtInput}
+                    onChange={e => setLiAtInput(e.target.value)}
+                    placeholder="Paste li_at cookie value…"
+                    className="flex-1 px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white/80 placeholder-white/20 focus:outline-none focus:border-blue-500/40 text-xs transition-all"
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!liAtInput.trim()) return;
+                      try {
+                        await linkedInSaveSession.mutateAsync(liAtInput.trim());
+                        toast.success("LinkedIn session connected — invite sending enabled");
+                        setLiAtInput("");
+                        setShowLiAtInput(false);
+                        fetchMe();
+                      } catch (err: any) {
+                        toast.error(err?.response?.data?.detail ?? "Invalid cookie");
+                      }
+                    }}
+                    disabled={linkedInSaveSession.isPending || !liAtInput.trim()}
+                    className="text-xs px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium transition-all disabled:opacity-50"
+                  >
+                    {linkedInSaveSession.isPending ? "Validating…" : "Save"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {linkedInStatus?.session_connected && (
+              <button
+                onClick={async () => {
+                  await linkedInDisconnect.mutateAsync();
+                  toast.success("LinkedIn disconnected");
+                  fetchMe();
+                }}
+                disabled={linkedInDisconnect.isPending}
+                className="text-xs px-3 py-2 rounded-lg bg-white/5 text-white/40 border border-white/[0.06] hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/20 transition-all"
+              >
+                Disconnect LinkedIn
+              </button>
+            )}
+          </div>
+
+          <p className="text-xs text-white/20">
+            The <code className="text-white/30">li_at</code> cookie is your browser session — never shared. Used locally to send connection requests via automated browser.
           </p>
         </div>
       </Panel>

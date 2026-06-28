@@ -21,6 +21,17 @@ export interface User {
   custom_job_sites: CustomJobSite[];
   gmail_connected: boolean;
   gmail_last_sync: string | null;
+  linkedin_oauth_connected: boolean;
+  linkedin_session_connected: boolean;
+  linkedin_li_name: string | null;
+  linkedin_li_headline: string | null;
+}
+
+export interface LinkedInPerson {
+  name: string;
+  title: string;
+  company: string;
+  profile_url: string;
 }
 
 export interface Job {

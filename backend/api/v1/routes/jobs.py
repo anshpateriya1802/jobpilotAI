@@ -3,8 +3,8 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, model_validator
 
 from backend.api.v1.dependencies import get_current_user
 from backend.db.dependencies import get_db
@@ -22,7 +22,7 @@ _executor = ThreadPoolExecutor(max_workers=4)
 
 
 class ScrapeRequest(BaseModel):
-    query: str
+    query: str = ""
     location: Optional[str] = None
     results_wanted: int = 20
     is_remote: Optional[bool] = None
@@ -32,6 +32,14 @@ class ScrapeRequest(BaseModel):
     custom_site_urls: Optional[list[str]] = None
     # Explicit platform selection — if None/empty, scrape all defaults
     sites: Optional[list[str]] = None
+    # Company-specific search across all platforms
+    company_name: Optional[str] = None
+
+    @model_validator(mode="after")
+    def require_query_or_company(self):
+        if not self.query.strip() and not (self.company_name or "").strip():
+            raise ValueError("Provide query or company_name")
+        return self
 
 
 def get_job_service(db: AsyncSession = Depends(get_db)) -> JobService:
@@ -85,6 +93,7 @@ async def scrape_jobs(
             req.query, req.location, req.results_wanted,
             req.is_remote, req.job_type, req.experience_level,
             req.hours_old, all_custom, req.sites or [],
+            req.company_name or None,
         ),
     )
 

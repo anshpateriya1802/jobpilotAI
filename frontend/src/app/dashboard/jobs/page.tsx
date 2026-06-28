@@ -26,8 +26,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import type { Job, PaginatedResponse, Application } from "@/types";
-
-import type { ApplicationStatus } from "@/types";
+import type { ApplicationStatus, LinkedInPerson } from "@/types";
+import { useLinkedInStatus, useSearchPeople, useGenerateMessage, useSendInvite } from "@/hooks/useLinkedIn";
 
 const NEXT_STATUS: Partial<Record<ApplicationStatus, ApplicationStatus>> = {
   saved: "applying",
@@ -154,6 +154,16 @@ function JobDetailModal({
   const simulateApply = useSimulateAutoApply();
   const cancelApply = useCancelAutoApply();
   const [missingFields, setMissingFields] = useState<{ field: string; label: string }[] | null>(null);
+
+  // LinkedIn
+  const { data: linkedInStatus } = useLinkedInStatus();
+  const [showHrPanel, setShowHrPanel] = useState(false);
+  const [hrSearchEnabled, setHrSearchEnabled] = useState(false);
+  const [selectedPerson, setSelectedPerson] = useState<LinkedInPerson | null>(null);
+  const [inviteMessage, setInviteMessage] = useState("");
+  const generateMsg = useGenerateMessage();
+  const sendInvite = useSendInvite();
+  const { data: hrData, isLoading: hrLoading } = useSearchPeople(job?.company ?? "", hrSearchEnabled && showHrPanel);
 
   const { data: appData } = useQuery<Application>({
     queryKey: ["application", savedAppId],
@@ -358,6 +368,143 @@ function JobDetailModal({
               </div>
             </div>
           )}
+
+          {/* LinkedIn HR / Connect panel */}
+          <div className="border border-white/[0.06] rounded-xl overflow-hidden">
+            <button
+              onClick={() => {
+                setShowHrPanel(v => !v);
+                if (!showHrPanel) setHrSearchEnabled(true);
+              }}
+              className="w-full flex items-center justify-between px-4 py-3 hover:bg-white/[0.03] transition-all text-left"
+            >
+              <div className="flex items-center gap-2.5">
+                <svg viewBox="0 0 24 24" fill="currentColor" className="w-4 h-4 text-blue-400">
+                  <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/>
+                </svg>
+                <span className="text-sm font-medium text-white/70">
+                  Find HR &amp; Send Connection Request
+                </span>
+                {!linkedInStatus?.session_connected && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                    Session needed
+                  </span>
+                )}
+              </div>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`text-white/30 transition-transform ${showHrPanel ? "rotate-180" : ""}`}>
+                <path d="M6 9l6 6 6-6"/>
+              </svg>
+            </button>
+
+            {showHrPanel && (
+              <div className="border-t border-white/[0.06] p-4 space-y-4">
+                {!linkedInStatus?.session_connected ? (
+                  <p className="text-xs text-amber-400/80">
+                    Add your LinkedIn <code className="bg-white/5 px-1 rounded">li_at</code> session cookie in{" "}
+                    <a href="/dashboard/profile" className="underline hover:text-amber-300">Profile → LinkedIn</a> to enable invite sending.
+                  </p>
+                ) : (
+                  <>
+                    {/* People list */}
+                    {hrLoading && (
+                      <div className="flex items-center gap-2 text-xs text-white/40">
+                        <span className="w-3 h-3 border border-white/20 border-t-white/60 rounded-full animate-spin" />
+                        Searching LinkedIn for HR at {job.company}…
+                      </div>
+                    )}
+                    {!hrLoading && hrData && hrData.people.length === 0 && (
+                      <p className="text-xs text-white/30">No HR/recruiters found on LinkedIn for {job.company}.</p>
+                    )}
+                    {!hrLoading && hrData && hrData.people.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-xs text-white/30 font-medium">{hrData.total} people found — click to select</p>
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {hrData.people.map((person) => (
+                            <button
+                              key={person.profile_url}
+                              onClick={async () => {
+                                setSelectedPerson(person);
+                                const result = await generateMsg.mutateAsync({
+                                  recipient_name: person.name,
+                                  company: job.company,
+                                  role: job.title,
+                                });
+                                setInviteMessage(result.message);
+                              }}
+                              className={`w-full text-left p-3 rounded-lg border transition-all ${
+                                selectedPerson?.profile_url === person.profile_url
+                                  ? "bg-blue-500/10 border-blue-500/30 text-white"
+                                  : "bg-white/[0.02] border-white/[0.05] text-white/60 hover:bg-white/[0.05] hover:border-white/[0.1]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold truncate">{person.name}</p>
+                                  <p className="text-[11px] text-white/40 truncate">{person.title}</p>
+                                </div>
+                                <a
+                                  href={person.profile_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={e => e.stopPropagation()}
+                                  className="shrink-0 text-[10px] text-blue-400/60 hover:text-blue-300 transition-colors"
+                                >
+                                  View ↗
+                                </a>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Message editor */}
+                    {selectedPerson && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs text-white/40 font-medium">Connection message to {selectedPerson.name.split(" ")[0]}</p>
+                          <span className={`text-[10px] tabular-nums ${inviteMessage.length > 280 ? "text-red-400" : "text-white/25"}`}>
+                            {inviteMessage.length}/300
+                          </span>
+                        </div>
+                        <textarea
+                          value={inviteMessage}
+                          onChange={e => setInviteMessage(e.target.value.slice(0, 300))}
+                          rows={5}
+                          className="w-full px-3 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-white/80 text-xs placeholder-white/20 focus:outline-none focus:border-blue-500/40 resize-none transition-all"
+                        />
+                        <button
+                          onClick={async () => {
+                            if (!selectedPerson) return;
+                            try {
+                              await sendInvite.mutateAsync({
+                                profile_url: selectedPerson.profile_url,
+                                message: inviteMessage,
+                                recipient_name: selectedPerson.name,
+                              });
+                              toast.success(`Connection request sent to ${selectedPerson.name}`);
+                              setSelectedPerson(null);
+                              setInviteMessage("");
+                            } catch (err: any) {
+                              toast.error(err?.response?.data?.detail ?? "Failed to send invite");
+                            }
+                          }}
+                          disabled={sendInvite.isPending || !inviteMessage.trim() || inviteMessage.length > 300}
+                          className="w-full py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          {sendInvite.isPending ? (
+                            <><span className="w-3 h-3 border border-white/30 border-t-white rounded-full animate-spin" /> Sending…</>
+                          ) : (
+                            <>Send Connection Request to {selectedPerson.name.split(" ")[0]}</>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
 
           <DialogFooter showCloseButton>
             {job.source_url && (
@@ -579,12 +726,14 @@ function CustomSitesPanel() {
 export default function JobsPage() {
   const qc = useQueryClient();
   const [query, setQuery] = useState("");
+  const [companyFilter, setCompanyFilter] = useState("");
   const [location, setLocation] = useState("");
   const [jobType, setJobType] = useState("");
   const [experienceRange, setExperienceRange] = useState("");
   const [isRemote, setIsRemote] = useState<boolean | null>(null);
   const [hoursOld, setHoursOld] = useState(0);
   const [activeSearch, setActiveSearch] = useState("");
+  const [activeCompany, setActiveCompany] = useState("");
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
   const allPlatformKeys = PLATFORMS.map((p) => p.key);
@@ -609,12 +758,14 @@ export default function JobsPage() {
         experience_level: experienceRange || undefined,
         hours_old: hoursOld || undefined,
         sites: sitesPayload,
+        company_name: companyFilter.trim() || undefined,
       });
       return data;
     },
     onSuccess: (result) => {
       setScrapeResult(result);
       setActiveSearch(query.trim());
+      setActiveCompany(companyFilter.trim());
       toast.success(`Found ${result.total} jobs`);
     },
     onError: (err: any) => {
@@ -627,8 +778,17 @@ export default function JobsPage() {
   const data = scrapeResult ?? listData;
 
   const handleSearch = () => {
-    if (!query.trim()) return;
+    if (!query.trim() && !companyFilter.trim()) return;
     scrape.mutate();
+  };
+
+  const handleClearAll = () => {
+    setActiveSearch("");
+    setActiveCompany("");
+    setQuery("");
+    setCompanyFilter("");
+    setLocation("");
+    setScrapeResult(null);
   };
 
   const isBusy = scrape.isPending || listLoading;
@@ -652,6 +812,31 @@ export default function JobsPage() {
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
           className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all w-52"
         />
+        {/* Company filter */}
+        <div className="relative">
+          <svg
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/25 pointer-events-none"
+          >
+            <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+          </svg>
+          <input
+            type="text"
+            placeholder="Company name…"
+            value={companyFilter}
+            onChange={(e) => setCompanyFilter(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+            className="h-10 pl-8 pr-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-emerald-500/50 focus:bg-emerald-500/5 transition-all w-44"
+          />
+          {companyFilter && (
+            <button
+              onClick={() => setCompanyFilter("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-white/20 hover:text-white/50 transition-colors"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          )}
+        </div>
         <input
           type="text"
           placeholder="Location (optional)"
@@ -662,7 +847,7 @@ export default function JobsPage() {
         />
         <button
           onClick={handleSearch}
-          disabled={isBusy || !query.trim()}
+          disabled={isBusy || (!query.trim() && !companyFilter.trim())}
           className="h-10 px-5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-sm font-semibold transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
         >
           {scrape.isPending ? (
@@ -673,19 +858,32 @@ export default function JobsPage() {
           ) : (
             <>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-              Search
+              {companyFilter.trim() && !query.trim() ? "Company Search" : "Search"}
             </>
           )}
         </button>
-        {activeSearch && (
+        {(activeSearch || activeCompany) && (
           <button
-            onClick={() => { setActiveSearch(""); setQuery(""); setLocation(""); }}
+            onClick={handleClearAll}
             className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white/40 hover:text-white/60 text-sm transition-all"
           >
             Clear
           </button>
         )}
       </div>
+      {/* Active company badge */}
+      {activeCompany && (
+        <div className="flex items-center gap-2">
+          <span className="text-white/25 text-xs">Filtering to</span>
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3">
+              <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+            </svg>
+            {activeCompany}
+          </span>
+          {activeSearch && <span className="text-white/20 text-xs">+ role "{activeSearch}"</span>}
+        </div>
+      )}
 
       {/* Platform selector */}
       <div className="flex flex-wrap items-center gap-2">
@@ -756,23 +954,27 @@ export default function JobsPage() {
           <span className="w-4 h-4 border-2 border-white/20 border-t-violet-400 rounded-full animate-spin" />
           Scraping LinkedIn, Indeed, Glassdoor, ZipRecruiter
           {customSites.length > 0 ? `, ${customSites.map((s) => s.name).join(", ")}` : ""}
-          {` for "${query}"…`}
+          {companyFilter.trim()
+            ? ` for ${query.trim() ? `"${query.trim()}" at ` : ""}${companyFilter.trim()}…`
+            : ` for "${query}"…`}
         </div>
       )}
 
-      {!isBusy && activeSearch && data?.items.length === 0 && (
+      {!isBusy && (activeSearch || activeCompany) && data?.items.length === 0 && (
         <div className="flex flex-col items-center justify-center py-12 text-center gap-2">
-          <p className="text-white/30 text-sm">No jobs found for "{activeSearch}"</p>
+          <p className="text-white/30 text-sm">
+            No jobs found{activeCompany ? ` at ${activeCompany}` : ""}{activeSearch ? ` for "${activeSearch}"` : ""}
+          </p>
           <p className="text-white/20 text-xs">Try different keywords or check your filters</p>
         </div>
       )}
 
-      {!activeSearch && !isBusy && (
+      {!activeSearch && !activeCompany && !isBusy && (
         <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
           </div>
-          <p className="text-white/30 text-sm">Search for a job role to get started</p>
+          <p className="text-white/30 text-sm">Search for a role or company to get started</p>
           <p className="text-white/20 text-xs">Scrapes LinkedIn, Indeed, Glassdoor & ZipRecruiter simultaneously</p>
         </div>
       )}

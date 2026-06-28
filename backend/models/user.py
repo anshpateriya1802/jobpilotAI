@@ -43,3 +43,10 @@ class User(UUIDMixin, AuditMixin, VersionMixin, Base):
     gmail_refresh_token: Mapped[str] = mapped_column(Text, nullable=True)
     gmail_token_expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     gmail_last_sync: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # LinkedIn OAuth + automation
+    linkedin_access_token: Mapped[str] = mapped_column(Text, nullable=True)
+    linkedin_token_expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    linkedin_li_at: Mapped[str] = mapped_column(Text, nullable=True)   # session cookie for Playwright
+    linkedin_li_name: Mapped[str] = mapped_column(String(255), nullable=True)  # display name from OAuth
+    linkedin_li_headline: Mapped[str] = mapped_column(String(500), nullable=True)  # headline from OAuth

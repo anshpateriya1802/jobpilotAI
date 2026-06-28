@@ -60,6 +60,10 @@ class UserResponse(UserBase):
     custom_job_sites: List[CustomJobSite] = []
     gmail_connected: bool = False
     gmail_last_sync: Optional[datetime] = None
+    linkedin_oauth_connected: bool = False
+    linkedin_session_connected: bool = False
+    linkedin_li_name: Optional[str] = None
+    linkedin_li_headline: Optional[str] = None
 
     model_config = {"from_attributes": True}
 
@@ -75,9 +79,9 @@ class UserResponse(UserBase):
                 return []
         return v
 
-    @field_validator("gmail_connected", mode="before")
+    @field_validator("gmail_connected", "linkedin_oauth_connected", "linkedin_session_connected", mode="before")
     @classmethod
-    def coerce_gmail_connected(cls, v):
+    def coerce_bool_flags(cls, v):
         if v is None:
             return False
         return bool(v)
@@ -89,8 +93,10 @@ class UserResponse(UserBase):
             kwargs.setdefault("context", {})
             # Pass extra attrs that don't exist as real columns
             extra = {
-                "has_resume": bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None)),
-                "gmail_connected": bool(getattr(obj, "gmail_refresh_token", None)),
+                "has_resume":                bool(getattr(obj, "resume_path", None) or getattr(obj, "resume_url", None)),
+                "gmail_connected":           bool(getattr(obj, "gmail_refresh_token", None)),
+                "linkedin_oauth_connected":  bool(getattr(obj, "linkedin_access_token", None)),
+                "linkedin_session_connected": bool(getattr(obj, "linkedin_li_at", None)),
             }
             # Build a wrapper so Pydantic sees these attrs
             class _Proxy:

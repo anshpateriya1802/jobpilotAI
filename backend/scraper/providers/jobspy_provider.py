@@ -147,15 +147,23 @@ def scrape_sync(
     hours_old: Optional[int] = None,
     custom_site_urls: Optional[list[str]] = None,
     selected_sites: Optional[list[str]] = None,
+    company_name: Optional[str] = None,
 ) -> list[JobCreate]:
     """Blocking call — run in a thread executor from async context.
 
     selected_sites: explicit list of platform keys to scrape.
                     Empty/None → scrape all defaults.
+    company_name: when set, restricts results to this company across all platforms.
     """
-    search_term = query
-    if experience_level:
-        search_term = f"{experience_level} {query}"
+    # Build search term: role + company when both given; fallback to company-only
+    base = query.strip() if query else ""
+    if company_name:
+        company_q = company_name.strip()
+        search_term = f"{base} {company_q}".strip() if base else company_q
+    else:
+        search_term = base
+    if experience_level and search_term:
+        search_term = f"{experience_level} {search_term}"
 
     extra_jobspy, generic_urls, dedicated_scrapers = _resolve_custom_sites(custom_site_urls or [])
 
@@ -229,7 +237,23 @@ def scrape_sync(
             except Exception:
                 pass
 
+    # Company filter: keep only jobs where company name matches (case-insensitive substring)
+    if company_name:
+        needle = _normalize_company(company_name)
+        jobs = [j for j in jobs if needle in _normalize_company(j.company or "")]
+
     return jobs
+
+
+_COMPANY_STRIP = re.compile(
+    r"\b(inc|ltd|llc|corp|corporation|limited|pvt|private|group|holdings|co)\b\.?$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_company(name: str) -> str:
+    name = _COMPANY_STRIP.sub("", name).strip(" ,.")
+    return name.lower()
 
 
 def _run_dedicated(name: str, query: str, location: Optional[str], results_wanted: int) -> list[JobCreate]:
