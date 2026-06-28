@@ -1187,6 +1187,31 @@ export default function JobsPage() {
             {resultFilter ? `${displayedJobs.length} of ${data.total}` : data.total} job{data.total !== 1 ? "s" : ""}
             {activeSearch && activeCompany ? ` — "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : activeSearch ? ` for "${activeSearch}"` : ""}
           </span>
+          <button
+            onClick={() => {
+              const rows = [
+                ["Title", "Company", "Location", "Remote", "Salary Min", "Salary Max", "Currency", "Source", "URL"],
+                ...displayedJobs.map((j) => [
+                  j.title ?? "", j.company ?? "", j.location ?? "",
+                  j.is_remote ? "Yes" : "No",
+                  j.salary_min ?? "", j.salary_max ?? "", j.salary_currency ?? "",
+                  j.source ?? "", j.source_url ?? "",
+                ]),
+              ];
+              const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+              a.download = `jobs${activeCompany ? `-${activeCompany.replace(/\s+/g, "_")}` : ""}${activeSearch ? `-${activeSearch.replace(/\s+/g, "_")}` : ""}.csv`;
+              a.click();
+            }}
+            className="h-8 px-2.5 rounded-xl bg-white/5 border border-white/10 text-white/30 hover:text-white/60 text-xs transition-all flex items-center gap-1.5 shrink-0"
+            title="Export to CSV"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            CSV
+          </button>
         </div>
       )}
 

@@ -200,6 +200,50 @@ async def generate_cover_letter(
         raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
 
 
+@router.post("/{application_id}/interview-prep")
+async def generate_interview_prep(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    """Generate tailored interview questions + tips for this job/company."""
+    app = await app_service.get(application_id, current_user.id)
+    job = app.job
+    if not job:
+        raise HTTPException(status_code=400, detail="Job not found for this application.")
+
+    try:
+        from backend.ai.registry import get_ai_provider
+        from backend.ai.base import CompletionRequest
+
+        resume_snippet = (getattr(current_user, "resume_text", None) or "")[:1500]
+        prompt = (
+            f"You are a senior interviewer preparing a candidate for a job interview.\n\n"
+            f"Job title: {job.title or 'the role'}\n"
+            f"Company: {job.company or 'the company'}\n"
+            f"Job description:\n{(job.description or '')[:2000]}\n\n"
+            f"Candidate resume highlights:\n{resume_snippet}\n\n"
+            "Generate:\n"
+            "1. 5 likely technical/role-specific interview questions with ideal answer frameworks\n"
+            "2. 3 behavioral questions (STAR format hints)\n"
+            "3. 2 questions the candidate should ask the interviewer\n"
+            "4. One key tip for this specific company/role\n\n"
+            "Format as JSON: {\"technical\": [{\"q\": str, \"hint\": str}], "
+            "\"behavioral\": [{\"q\": str, \"hint\": str}], "
+            "\"to_ask\": [str], \"tip\": str}"
+        )
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        import json as _json
+        result = _json.loads(resp.content)
+        return {"prep": result, "application_id": str(application_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
+
+
 # ── Auto-apply ──────────────────────────────────────────────────────────────
 
 class AutoApplyRequest(BaseModel):

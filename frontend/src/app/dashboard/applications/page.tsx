@@ -177,6 +177,102 @@ function CoverLetterPanel({ applicationId, coverLetter }: { applicationId: strin
   );
 }
 
+// ── Interview Prep Panel ─────────────────────────────────────────────────
+type PrepData = {
+  technical: { q: string; hint: string }[];
+  behavioral: { q: string; hint: string }[];
+  to_ask: string[];
+  tip: string;
+};
+
+function InterviewPrepPanel({ applicationId }: { applicationId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [prep, setPrep] = useState<PrepData | null>(null);
+
+  const handleGenerate = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.post(`/applications/${applicationId}/interview-prep`);
+      setPrep(data.prep);
+      setOpen(true);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Failed to generate prep");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Interview Prep</p>
+        <button
+          onClick={open ? () => setOpen(false) : prep ? () => setOpen(true) : handleGenerate}
+          disabled={loading}
+          className="text-xs text-orange-400/70 hover:text-orange-300 transition-colors flex items-center gap-1 disabled:opacity-50"
+        >
+          {loading ? (
+            <><span className="w-2.5 h-2.5 border border-orange-400/30 border-t-orange-300 rounded-full animate-spin" /> Generating…</>
+          ) : prep ? (
+            open ? "Hide" : "Show prep"
+          ) : (
+            "✨ AI Prep"
+          )}
+        </button>
+      </div>
+
+      {open && prep && (
+        <div className="space-y-4 text-xs">
+          {/* Tip */}
+          <div className="px-3 py-2 rounded-lg bg-orange-500/8 border border-orange-500/20">
+            <p className="text-orange-300/70 font-medium mb-0.5">Key tip</p>
+            <p className="text-white/60">{prep.tip}</p>
+          </div>
+
+          {/* Technical */}
+          <div className="space-y-2">
+            <p className="text-white/30 font-semibold uppercase tracking-widest text-[10px]">Technical Questions</p>
+            {prep.technical.map((item, i) => (
+              <div key={i} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06] space-y-1">
+                <p className="text-white/70 font-medium">{item.q}</p>
+                <p className="text-white/35 leading-relaxed">{item.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Behavioral */}
+          <div className="space-y-2">
+            <p className="text-white/30 font-semibold uppercase tracking-widest text-[10px]">Behavioral Questions</p>
+            {prep.behavioral.map((item, i) => (
+              <div key={i} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06] space-y-1">
+                <p className="text-white/70 font-medium">{item.q}</p>
+                <p className="text-white/35 leading-relaxed">{item.hint}</p>
+              </div>
+            ))}
+          </div>
+
+          {/* Questions to ask */}
+          <div className="space-y-1.5">
+            <p className="text-white/30 font-semibold uppercase tracking-widest text-[10px]">Ask the Interviewer</p>
+            {prep.to_ask.map((q, i) => (
+              <p key={i} className="text-white/50 pl-2 border-l border-white/10">{q}</p>
+            ))}
+          </div>
+
+          <button
+            onClick={handleGenerate}
+            disabled={loading}
+            className="text-[10px] text-white/20 hover:text-white/40 transition-colors"
+          >
+            Regenerate
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Job Detail Modal for Applications ────────────────────────────────────
 function AppDetailModal({
   app,
@@ -403,6 +499,11 @@ function AppDetailModal({
 
           {/* Cover Letter */}
           <CoverLetterPanel applicationId={current.id} coverLetter={current.cover_letter} />
+
+          {/* Interview Prep — show for screening/interview stage */}
+          {(current.status === "screening" || current.status === "interview" || current.status === "applied") && (
+            <InterviewPrepPanel applicationId={current.id} />
+          )}
 
           {/* Gmail email threads */}
           {emailThreads.length > 0 && (
