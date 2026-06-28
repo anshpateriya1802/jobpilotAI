@@ -793,26 +793,32 @@ export default function JobsPage() {
   const [scrapeResult, setScrapeResult] = useState<PaginatedResponse<Job> | null>(null);
   const { data: listData, isLoading: listLoading } = useJobs({ q: activeSearch || undefined, limit: 100 });
 
-  const scrape = useMutation<PaginatedResponse<Job>, Error, void>({
-    mutationFn: async () => {
-      const sitesPayload = selectedPlatforms.length < allPlatformKeys.length ? selectedPlatforms : undefined;
+  type ScrapeOverride = { query?: string; company_name?: string; location?: string; sites?: string[] };
+
+  const scrape = useMutation<PaginatedResponse<Job>, Error, ScrapeOverride | undefined>({
+    mutationFn: async (override) => {
+      const q = override?.query !== undefined ? override.query : query.trim();
+      const c = override?.company_name !== undefined ? override.company_name : companyFilter.trim();
+      const loc = override?.location !== undefined ? override.location : location.trim();
+      const siteKeys = override?.sites !== undefined ? override.sites : selectedPlatforms;
+      const sitesPayload = siteKeys.length < allPlatformKeys.length ? siteKeys : undefined;
       const { data } = await api.post("/jobs/scrape", {
-        query: query.trim(),
-        location: location.trim() || undefined,
+        query: q,
+        location: loc || undefined,
         results_wanted: resultsWanted,
         is_remote: isRemote ?? undefined,
         job_type: jobType || undefined,
         experience_level: experienceRange || undefined,
         hours_old: hoursOld || undefined,
         sites: sitesPayload,
-        company_name: companyFilter.trim() || undefined,
+        company_name: c || undefined,
       });
       return data;
     },
-    onSuccess: (result) => {
+    onSuccess: (result, override) => {
       setScrapeResult(result);
-      const q = query.trim();
-      const c = companyFilter.trim();
+      const q = override?.query !== undefined ? override.query : query.trim();
+      const c = override?.company_name !== undefined ? override.company_name : companyFilter.trim();
       setActiveSearch(q);
       setActiveCompany(c);
       if (result.total === 0) {
@@ -861,7 +867,7 @@ export default function JobsPage() {
   const handleSearch = () => {
     if (!query.trim() && !companyFilter.trim()) return;
     setResultFilter("");
-    scrape.mutate();
+    scrape.mutate(undefined);
   };
 
   const handleClearAll = () => {
@@ -878,7 +884,13 @@ export default function JobsPage() {
     setCompanyFilter(s.company_name);
     setLocation(s.location);
     if (s.sites?.length) setSelectedPlatforms(s.sites);
-    setTimeout(() => scrape.mutate(), 0);
+    setResultFilter("");
+    scrape.mutate({
+      query: s.query,
+      company_name: s.company_name,
+      location: s.location,
+      sites: s.sites?.length ? s.sites : undefined,
+    });
   };
 
   const handleSaveSearch = async () => {
