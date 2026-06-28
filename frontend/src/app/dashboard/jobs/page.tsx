@@ -779,6 +779,8 @@ export default function JobsPage() {
   const [activeCompany, setActiveCompany] = useState("");
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
+  const [resultFilter, setResultFilter] = useState("");
+  const [sortBy, setSortBy] = useState<"default" | "salary_asc" | "salary_desc" | "company">("default");
   const allPlatformKeys = PLATFORMS.map((p) => p.key);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
 
@@ -833,8 +835,31 @@ export default function JobsPage() {
   // Fall back to DB query results only when no scrape has run yet.
   const data = scrapeResult ?? listData;
 
+  const displayedJobs = (() => {
+    let items = data?.items ?? [];
+    if (resultFilter.trim()) {
+      const needle = resultFilter.toLowerCase();
+      items = items.filter(
+        (j) =>
+          j.title?.toLowerCase().includes(needle) ||
+          j.company?.toLowerCase().includes(needle) ||
+          j.description?.toLowerCase().includes(needle) ||
+          j.skills_required?.some((s) => s.toLowerCase().includes(needle))
+      );
+    }
+    if (sortBy === "salary_desc") {
+      items = [...items].sort((a, b) => (b.salary_max ?? b.salary_min ?? 0) - (a.salary_max ?? a.salary_min ?? 0));
+    } else if (sortBy === "salary_asc") {
+      items = [...items].sort((a, b) => (a.salary_min ?? a.salary_max ?? 0) - (b.salary_min ?? b.salary_max ?? 0));
+    } else if (sortBy === "company") {
+      items = [...items].sort((a, b) => (a.company ?? "").localeCompare(b.company ?? ""));
+    }
+    return items;
+  })();
+
   const handleSearch = () => {
     if (!query.trim() && !companyFilter.trim()) return;
+    setResultFilter("");
     scrape.mutate();
   };
 
@@ -1126,8 +1151,47 @@ export default function JobsPage() {
         </div>
       )}
 
+      {/* Results filter + sort — only when jobs returned */}
+      {data && data.total > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-0 max-w-xs">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/20 pointer-events-none">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+            </svg>
+            <input
+              type="text"
+              placeholder="Filter results…"
+              value={resultFilter}
+              onChange={(e) => setResultFilter(e.target.value)}
+              className="h-8 pl-8 pr-3 w-full rounded-xl bg-white/5 border border-white/10 text-white/60 placeholder-white/20 text-xs focus:outline-none focus:border-violet-500/40 transition-all"
+            />
+            {resultFilter && (
+              <button onClick={() => setResultFilter("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-white/20 hover:text-white/50">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            )}
+          </div>
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            className="h-8 px-2 rounded-xl bg-white/5 border border-white/10 text-white/40 text-xs focus:outline-none focus:border-violet-500/40 transition-all [&>option]:bg-[#1a1a24]"
+          >
+            <option value="default">Sort: Default</option>
+            <option value="salary_desc">Salary: High → Low</option>
+            <option value="salary_asc">Salary: Low → High</option>
+            <option value="company">Company A–Z</option>
+          </select>
+          <span className="text-xs text-white/20 shrink-0">
+            {resultFilter ? `${displayedJobs.length} of ${data.total}` : data.total} job{data.total !== 1 ? "s" : ""}
+            {activeSearch && activeCompany ? ` — "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : activeSearch ? ` for "${activeSearch}"` : ""}
+          </span>
+        </div>
+      )}
+
       <div className="grid gap-3 md:grid-cols-2">
-        {data?.items.map((job) => (
+        {displayedJobs.map((job) => (
           <JobCard
             key={job.id}
             job={job}
@@ -1137,11 +1201,8 @@ export default function JobsPage() {
         ))}
       </div>
 
-      {data && data.total > 0 && (
-        <p className="text-xs text-white/20">
-          {data.total} job{data.total !== 1 ? "s" : ""} found
-          {activeSearch && activeCompany ? ` — "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : activeSearch ? ` for "${activeSearch}"` : ""}
-        </p>
+      {resultFilter && displayedJobs.length === 0 && data && data.total > 0 && (
+        <p className="text-xs text-white/20 text-center py-4">No results match "{resultFilter}"</p>
       )}
 
       <JobDetailModal
