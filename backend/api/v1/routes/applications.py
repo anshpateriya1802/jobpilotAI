@@ -7,7 +7,7 @@ import zlib
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,13 +35,51 @@ def get_application_service(db: AsyncSession = Depends(get_db)) -> ApplicationSe
     return ApplicationService(ApplicationRepository(db), JobRepository(db))
 
 
+async def _compute_match_score_bg(application_id: uuid.UUID, resume_text: str, job_desc: str) -> None:
+    """Background task: compute AI match score and persist to application."""
+    try:
+        from backend.ai.registry import get_ai_provider
+        from backend.ai.base import CompletionRequest
+        from backend.db.session import AsyncSessionFactory
+        from backend.repositories.application import ApplicationRepository as AR
+        import json as _json
+
+        prompt = (
+            "Score how well this resume matches this job on a scale 0.0–1.0.\n"
+            "Return JSON only: {\"score\": float, \"reasons\": [str]}\n\n"
+            f"Job:\n{job_desc[:3000]}\n\nResume:\n{resume_text[:3000]}"
+        )
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        result = _json.loads(resp.content)
+        score = float(result.get("score", 0.0))
+        async with AsyncSessionFactory() as session:
+            async with session.begin():
+                repo = AR(session)
+                app = await repo.get(application_id)
+                if app:
+                    await repo.update(app, {"match_score": score})
+    except Exception:
+        pass  # non-critical background task
+
+
 @router.post("", response_model=ApplicationResponse, status_code=status.HTTP_201_CREATED)
 async def create_application(
     app_in: ApplicationCreate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     app_service: ApplicationService = Depends(get_application_service),
 ) -> ApplicationResponse:
     app = await app_service.create(current_user.id, app_in)
+    # Trigger match score computation if user has resume and job has description
+    resume_text = getattr(current_user, "resume_text", None)
+    job_desc = (app.job.description or "") if app.job else ""
+    if resume_text and job_desc:
+        background_tasks.add_task(
+            _compute_match_score_bg, app.id, resume_text,
+            f"{app.job.title or ''}\n{job_desc}"
+        )
     return ApplicationResponse.model_validate(app)
 
 
@@ -88,6 +126,78 @@ async def delete_application(
     app_service: ApplicationService = Depends(get_application_service),
 ) -> None:
     await app_service.delete(application_id, current_user.id)
+
+
+@router.post("/{application_id}/match-score")
+async def trigger_match_score(
+    application_id: uuid.UUID,
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    """Recompute AI match score between user resume and job description."""
+    app = await app_service.get(application_id, current_user.id)
+    resume_text = getattr(current_user, "resume_text", None)
+    if not resume_text:
+        raise HTTPException(status_code=400, detail="No resume found. Upload your resume in Profile first.")
+    job_desc = (app.job.description or "") if app.job else ""
+    if not job_desc:
+        raise HTTPException(status_code=400, detail="Job has no description to match against.")
+    background_tasks.add_task(
+        _compute_match_score_bg, app.id, resume_text,
+        f"{app.job.title or ''}\n{job_desc}"
+    )
+    return {"status": "computing", "application_id": str(application_id)}
+
+
+@router.post("/{application_id}/cover-letter")
+async def generate_cover_letter(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    """Generate AI cover letter using user resume + job description, save to application."""
+    app = await app_service.get(application_id, current_user.id)
+    resume_text = getattr(current_user, "resume_text", None)
+    if not resume_text:
+        raise HTTPException(status_code=400, detail="No resume found. Upload your resume in Profile first.")
+    job = app.job
+    if not job:
+        raise HTTPException(status_code=400, detail="Job not found for this application.")
+
+    try:
+        from backend.ai.registry import get_ai_provider
+        from backend.ai.base import CompletionRequest
+        from backend.repositories.application import ApplicationRepository as AR
+
+        name = getattr(current_user, "full_name", None) or getattr(current_user, "email", "")
+        prompt = (
+            f"Write a concise, professional cover letter for this job application.\n\n"
+            f"Candidate name: {name}\n"
+            f"Job title: {job.title or 'the position'}\n"
+            f"Company: {job.company or 'the company'}\n"
+            f"Job description:\n{(job.description or '')[:2000]}\n\n"
+            f"Candidate resume:\n{resume_text[:2500]}\n\n"
+            "Return only the cover letter text, no extra commentary. "
+            "Keep it to 3 short paragraphs."
+        )
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        cover_letter = resp.content.strip()
+
+        repo = AR(db)
+        raw_app = await repo.get(application_id)
+        if raw_app:
+            await repo.update(raw_app, {"cover_letter": cover_letter})
+            await db.commit()
+
+        return {"cover_letter": cover_letter, "application_id": str(application_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
 
 
 # ── Auto-apply ──────────────────────────────────────────────────────────────

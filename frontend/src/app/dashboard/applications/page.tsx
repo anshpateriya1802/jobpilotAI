@@ -90,6 +90,93 @@ function MissingFieldsDialog({
   );
 }
 
+// ── Cover Letter Panel ────────────────────────────────────────────────────
+function CoverLetterPanel({ applicationId, coverLetter }: { applicationId: string; coverLetter: string | null }) {
+  const qc = useQueryClient();
+  const [generating, setGenerating] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [draft, setDraft] = useState(coverLetter ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    try {
+      const { data } = await api.post(`/applications/${applicationId}/cover-letter`);
+      setDraft(data.cover_letter);
+      setEditMode(false);
+      qc.invalidateQueries({ queryKey: ["application", applicationId] });
+      toast.success("Cover letter generated");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Generation failed");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.patch(`/applications/${applicationId}`, { cover_letter: draft });
+      qc.invalidateQueries({ queryKey: ["application", applicationId] });
+      setEditMode(false);
+      toast.success("Cover letter saved");
+    } catch {
+      toast.error("Save failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Cover Letter</p>
+        <div className="flex items-center gap-2">
+          {coverLetter && !editMode && (
+            <button onClick={() => { setDraft(coverLetter); setEditMode(true); }}
+              className="text-xs text-white/30 hover:text-white/60 transition-colors">Edit</button>
+          )}
+          <button
+            onClick={handleGenerate}
+            disabled={generating}
+            className="text-xs text-violet-400/70 hover:text-violet-300 transition-colors flex items-center gap-1 disabled:opacity-50"
+          >
+            {generating ? (
+              <><span className="w-2.5 h-2.5 border border-violet-400/30 border-t-violet-300 rounded-full animate-spin" /> Generating…</>
+            ) : (
+              <>✨ {coverLetter ? "Regenerate" : "AI Generate"}</>
+            )}
+          </button>
+        </div>
+      </div>
+      {editMode ? (
+        <div className="space-y-2">
+          <textarea
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={8}
+            className="w-full px-3 py-2.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-white/80 text-xs placeholder-white/20 focus:outline-none focus:border-violet-500/40 resize-none"
+          />
+          <div className="flex gap-2">
+            <button onClick={handleSave} disabled={saving}
+              className="text-xs px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white transition-colors disabled:opacity-50">
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button onClick={() => setEditMode(false)}
+              className="text-xs px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/50 transition-colors">
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : coverLetter ? (
+        <p className="text-sm text-white/50 whitespace-pre-line leading-relaxed line-clamp-6">{coverLetter}</p>
+      ) : (
+        <p className="text-xs text-white/20 italic">No cover letter yet — click AI Generate to create one from your resume</p>
+      )}
+    </div>
+  );
+}
+
 // ── Job Detail Modal for Applications ────────────────────────────────────
 function AppDetailModal({
   app,
@@ -232,6 +319,44 @@ function AppDetailModal({
             />
           )}
 
+          {/* AI Match Score */}
+          <div className="flex items-center gap-3">
+            {current.match_score != null ? (
+              <div className="flex items-center gap-2">
+                <div className={`h-1.5 rounded-full flex-1 max-w-24 bg-white/10 overflow-hidden`}>
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      current.match_score >= 0.7 ? "bg-emerald-400" :
+                      current.match_score >= 0.4 ? "bg-yellow-400" : "bg-red-400"
+                    }`}
+                    style={{ width: `${Math.round(current.match_score * 100)}%` }}
+                  />
+                </div>
+                <span className={`text-sm font-semibold ${
+                  current.match_score >= 0.7 ? "text-emerald-400" :
+                  current.match_score >= 0.4 ? "text-yellow-400" : "text-red-400"
+                }`}>
+                  {Math.round(current.match_score * 100)}% match
+                </span>
+              </div>
+            ) : (
+              <span className="text-xs text-white/25 italic">No match score</span>
+            )}
+            <button
+              onClick={async () => {
+                try {
+                  await api.post(`/applications/${current.id}/match-score`);
+                  toast.success("Computing match score…");
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.detail ?? "Failed to compute score");
+                }
+              }}
+              className="text-xs text-violet-400/60 hover:text-violet-300 transition-colors underline underline-offset-2"
+            >
+              {current.match_score != null ? "Rescore" : "Score match"}
+            </button>
+          </div>
+
           {/* Contact info */}
           {(contactEmails.length > 0 || contactPhones.length > 0) && (
             <div className="bg-muted/50 rounded p-3 space-y-1">
@@ -275,6 +400,9 @@ function AppDetailModal({
               </a>
             </div>
           )}
+
+          {/* Cover Letter */}
+          <CoverLetterPanel applicationId={current.id} coverLetter={current.cover_letter} />
 
           {/* Gmail email threads */}
           {emailThreads.length > 0 && (

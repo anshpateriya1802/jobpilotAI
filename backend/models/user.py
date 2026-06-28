@@ -37,6 +37,8 @@ class User(UUIDMixin, AuditMixin, VersionMixin, Base):
     resume_text: Mapped[str] = mapped_column(Text, nullable=True)
     # JSON array of {name, url} objects — per-user custom scrape sites
     custom_job_sites: Mapped[str] = mapped_column(Text, nullable=True)
+    # JSON array of {id, label, query, company_name, location, sites, created_at} — saved searches
+    saved_searches: Mapped[str] = mapped_column(Text, nullable=True)
 
     # Gmail OAuth tokens
     gmail_access_token: Mapped[str] = mapped_column(Text, nullable=True)

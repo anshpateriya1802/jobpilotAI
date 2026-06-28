@@ -155,13 +155,10 @@ def scrape_sync(
                     Empty/None → scrape all defaults.
     company_name: when set, restricts results to this company across all platforms.
     """
-    # Build search term: role + company when both given; fallback to company-only
+    # When role+company: search by role only, company is post-filter.
+    # When company only: search by company name.
     base = query.strip() if query else ""
-    if company_name:
-        company_q = company_name.strip()
-        search_term = f"{base} {company_q}".strip() if base else company_q
-    else:
-        search_term = base
+    search_term = base if base else (company_name.strip() if company_name else "")
     if experience_level and search_term:
         search_term = f"{experience_level} {search_term}"
 
@@ -177,13 +174,16 @@ def scrape_sync(
 
     jobs: list[JobCreate] = []
 
+    # When filtering by company, fetch more raw results since post-filter will trim
+    effective_results = min(results_wanted * 3, 60) if company_name else results_wanted
+
     # Run jobspy only if there are jobspy-supported sites selected
     if site_names:
         kwargs: dict = dict(
             site_name=site_names,
             search_term=search_term,
             location=location or "",
-            results_wanted=results_wanted,
+            results_wanted=effective_results,
             hours_old=hours_old if hours_old else 720,
             country_indeed="USA",
         )
@@ -237,23 +237,39 @@ def scrape_sync(
             except Exception:
                 pass
 
-    # Company filter: keep only jobs where company name matches (case-insensitive substring)
+    # Company filter: keep jobs where company name matches (substring after normalization)
     if company_name:
         needle = _normalize_company(company_name)
-        jobs = [j for j in jobs if needle in _normalize_company(j.company or "")]
+        jobs = [j for j in jobs if _company_matches(needle, _normalize_company(j.company or ""))]
 
     return jobs
 
 
 _COMPANY_STRIP = re.compile(
-    r"\b(inc|ltd|llc|corp|corporation|limited|pvt|private|group|holdings|co)\b\.?$",
+    r"\b(inc|incorporated|ltd|llc|corp|corporation|limited|pvt|private|group|holdings|co|technologies|technology|solutions|services|systems|platforms|global)\b\.?$",
     re.IGNORECASE,
 )
 
+_WHITESPACE = re.compile(r"\s+")
+
 
 def _normalize_company(name: str) -> str:
-    name = _COMPANY_STRIP.sub("", name).strip(" ,.")
+    name = _COMPANY_STRIP.sub("", name)
+    name = _COMPANY_STRIP.sub("", name)  # second pass for chained suffixes
+    name = _WHITESPACE.sub(" ", name).strip(" ,.")
     return name.lower()
+
+
+def _company_matches(needle: str, haystack: str) -> bool:
+    if needle in haystack:
+        return True
+    # Also check if haystack starts with needle (common: "Google" matches "google careers")
+    if haystack.startswith(needle):
+        return True
+    # Tokenized: all needle tokens appear in haystack tokens
+    needle_tokens = set(needle.split())
+    haystack_tokens = set(haystack.split())
+    return needle_tokens.issubset(haystack_tokens)
 
 
 def _run_dedicated(name: str, query: str, location: Optional[str], results_wanted: int) -> list[JobCreate]:

@@ -163,6 +163,56 @@ async def remove_custom_site(
     return [CustomJobSite(**s) for s in updated]
 
 
+@router.get("/searches")
+async def list_saved_searches(current_user: User = Depends(get_current_user)) -> list[dict]:
+    raw = getattr(current_user, "saved_searches", None)
+    if not raw:
+        return []
+    try:
+        return json.loads(raw)
+    except Exception:
+        return []
+
+
+@router.post("/searches")
+async def save_search(
+    search: dict,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    import uuid as _uuid
+    from datetime import datetime, timezone
+    user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
+    existing = json.loads(getattr(user, "saved_searches", None) or "[]")
+    new_search = {
+        "id": str(_uuid.uuid4()),
+        "label": search.get("label", "").strip() or search.get("query", ""),
+        "query": search.get("query", ""),
+        "company_name": search.get("company_name", ""),
+        "location": search.get("location", ""),
+        "sites": search.get("sites") or [],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    existing.append(new_search)
+    await user_repo.update(user, {"saved_searches": json.dumps(existing)})
+    return existing
+
+
+@router.delete("/searches/{search_id}")
+async def delete_saved_search(
+    search_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
+    existing = json.loads(getattr(user, "saved_searches", None) or "[]")
+    updated = [s for s in existing if s.get("id") != search_id]
+    await user_repo.update(user, {"saved_searches": json.dumps(updated)})
+    return updated
+
+
 @router.get("/resume/parsed")
 async def get_parsed_resume(current_user: User = Depends(get_current_user)) -> dict:
     if not current_user.resume_text:

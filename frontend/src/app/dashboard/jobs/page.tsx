@@ -13,6 +13,7 @@ import {
 } from "@/hooks/useApplications";
 import { SimProgress } from "@/components/SimProgress";
 import { useCustomSites, useAddCustomSite, useRemoveCustomSite } from "@/hooks/useCustomSites";
+import { useSavedSearches, useSaveSearch, useDeleteSavedSearch, type SavedSearch } from "@/hooks/useSavedSearches";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -633,6 +634,48 @@ function JobCard({ job, savedAppId, onClick }: { job: Job; savedAppId: string | 
   );
 }
 
+// ── Saved searches panel ─────────────────────────────────────────────────
+function SavedSearchesPanel({
+  onRun,
+}: {
+  onRun: (s: SavedSearch) => void;
+}) {
+  const { data: searches = [] } = useSavedSearches();
+  const deleteSearch = useDeleteSavedSearch();
+
+  if (searches.length === 0) return null;
+
+  return (
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-4 space-y-3">
+      <p className="text-xs font-semibold text-white/30 uppercase tracking-widest">Saved searches</p>
+      <div className="flex flex-wrap gap-2">
+        {searches.map((s) => (
+          <div key={s.id} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] group">
+            <button
+              onClick={() => onRun(s)}
+              className="text-xs text-white/60 hover:text-white transition-colors text-left"
+            >
+              {s.company_name && s.query ? (
+                <><span className="text-violet-300/80">{s.query}</span> <span className="text-white/30">at</span> <span className="text-emerald-300/80">{s.company_name}</span></>
+              ) : s.company_name ? (
+                <span className="text-emerald-300/80">{s.company_name}</span>
+              ) : (
+                <span className="text-white/60">{s.query}</span>
+              )}
+            </button>
+            <button
+              onClick={() => deleteSearch.mutate(s.id)}
+              className="text-white/15 hover:text-red-400 transition-colors ml-1 opacity-0 group-hover:opacity-100"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ── Custom sites panel ────────────────────────────────────────────────────
 function CustomSitesPanel() {
   const { data: sites = [] } = useCustomSites();
@@ -740,6 +783,7 @@ export default function JobsPage() {
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
 
   const { data: customSites = [] } = useCustomSites();
+  const saveSearch = useSaveSearch();
   // scrapeResult holds the directly-returned jobs from the last scrape.
   // We show these immediately instead of waiting for the DB GET query,
   // which races with the session commit on the backend.
@@ -764,9 +808,21 @@ export default function JobsPage() {
     },
     onSuccess: (result) => {
       setScrapeResult(result);
-      setActiveSearch(query.trim());
-      setActiveCompany(companyFilter.trim());
-      toast.success(`Found ${result.total} jobs`);
+      const q = query.trim();
+      const c = companyFilter.trim();
+      setActiveSearch(q);
+      setActiveCompany(c);
+      if (result.total === 0) {
+        toast.warning(q && c ? `No "${q}" jobs found at ${c}` : c ? `No jobs found at ${c}` : `No results for "${q}"`);
+      } else {
+        toast.success(
+          q && c
+            ? `Found ${result.total} "${q}" job${result.total !== 1 ? "s" : ""} at ${c}`
+            : c
+            ? `Found ${result.total} job${result.total !== 1 ? "s" : ""} at ${c}`
+            : `Found ${result.total} job${result.total !== 1 ? "s" : ""}`,
+        );
+      }
     },
     onError: (err: any) => {
       toast.error(err?.response?.data?.message || "Scrape failed");
@@ -791,6 +847,32 @@ export default function JobsPage() {
     setScrapeResult(null);
   };
 
+  const handleRunSavedSearch = (s: SavedSearch) => {
+    setQuery(s.query);
+    setCompanyFilter(s.company_name);
+    setLocation(s.location);
+    if (s.sites?.length) setSelectedPlatforms(s.sites);
+    setTimeout(() => scrape.mutate(), 0);
+  };
+
+  const handleSaveSearch = async () => {
+    const q = query.trim();
+    const c = companyFilter.trim();
+    if (!q && !c) return;
+    try {
+      await saveSearch.mutateAsync({
+        label: q && c ? `${q} at ${c}` : c || q,
+        query: q,
+        company_name: c,
+        location: location.trim(),
+        sites: selectedPlatforms.length < allPlatformKeys.length ? selectedPlatforms : [],
+      });
+      toast.success("Search saved");
+    } catch {
+      toast.error("Failed to save search");
+    }
+  };
+
   const isBusy = scrape.isPending || listLoading;
 
   const selectClass = "h-9 px-3 rounded-xl bg-white/5 border border-white/10 text-white/60 text-sm focus:outline-none focus:border-violet-500/50 focus:bg-violet-500/5 transition-all [&>option]:bg-[#1a1a24] [&>option]:text-white/70";
@@ -801,6 +883,18 @@ export default function JobsPage() {
         <h1 className="text-2xl font-bold text-white">Job Board</h1>
         <p className="text-white/30 text-sm mt-1">Search and apply to jobs across multiple platforms</p>
       </div>
+
+      {/* Company + Role mode banner */}
+      {query.trim() && companyFilter.trim() && !scrape.isPending && !activeSearch && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/8 border border-emerald-500/20">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5 text-emerald-400 shrink-0">
+            <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+          </svg>
+          <span className="text-xs text-emerald-400/80">
+            Targeted search — will scrape <span className="font-semibold text-emerald-300">"{query.trim()}"</span> roles at <span className="font-semibold text-emerald-300">{companyFilter.trim()}</span> across all platforms
+          </span>
+        </div>
+      )}
 
       {/* Search row */}
       <div className="flex flex-wrap gap-2">
@@ -816,7 +910,7 @@ export default function JobsPage() {
         <div className="relative">
           <svg
             viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-            className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/25 pointer-events-none"
+            className={`absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none transition-colors ${companyFilter.trim() ? "text-emerald-400/60" : "text-white/25"}`}
           >
             <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
           </svg>
@@ -826,7 +920,11 @@ export default function JobsPage() {
             value={companyFilter}
             onChange={(e) => setCompanyFilter(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && handleSearch()}
-            className="h-10 pl-8 pr-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/20 text-sm focus:outline-none focus:border-emerald-500/50 focus:bg-emerald-500/5 transition-all w-44"
+            className={`h-10 pl-8 pr-7 rounded-xl border text-white placeholder-white/20 text-sm focus:outline-none transition-all w-44 ${
+              companyFilter.trim()
+                ? "bg-emerald-500/8 border-emerald-500/30 focus:border-emerald-400/50"
+                : "bg-white/5 border-white/10 focus:border-emerald-500/50 focus:bg-emerald-500/5"
+            }`}
           />
           {companyFilter && (
             <button
@@ -848,7 +946,11 @@ export default function JobsPage() {
         <button
           onClick={handleSearch}
           disabled={isBusy || (!query.trim() && !companyFilter.trim())}
-          className="h-10 px-5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-sm font-semibold transition-all shadow-lg shadow-violet-500/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          className={`h-10 px-5 rounded-xl text-white text-sm font-semibold transition-all shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 ${
+            query.trim() && companyFilter.trim()
+              ? "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-emerald-500/20"
+              : "bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 shadow-violet-500/20"
+          }`}
         >
           {scrape.isPending ? (
             <>
@@ -858,10 +960,23 @@ export default function JobsPage() {
           ) : (
             <>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-              {companyFilter.trim() && !query.trim() ? "Company Search" : "Search"}
+              {query.trim() && companyFilter.trim() ? "Search at Company" : companyFilter.trim() ? "Company Search" : "Search"}
             </>
           )}
         </button>
+        {(query.trim() || companyFilter.trim()) && (
+          <button
+            onClick={handleSaveSearch}
+            disabled={saveSearch.isPending}
+            className="h-10 px-3 rounded-xl bg-white/5 border border-white/10 text-white/30 hover:text-white/60 text-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
+            title="Save this search"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3.5 h-3.5">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+            </svg>
+            Save
+          </button>
+        )}
         {(activeSearch || activeCompany) && (
           <button
             onClick={handleClearAll}
@@ -871,17 +986,41 @@ export default function JobsPage() {
           </button>
         )}
       </div>
-      {/* Active company badge */}
-      {activeCompany && (
-        <div className="flex items-center gap-2">
-          <span className="text-white/25 text-xs">Filtering to</span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3">
-              <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
-            </svg>
-            {activeCompany}
-          </span>
-          {activeSearch && <span className="text-white/20 text-xs">+ role "{activeSearch}"</span>}
+      {/* Active search context badge */}
+      {(activeCompany || activeSearch) && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {activeSearch && activeCompany ? (
+            <>
+              <span className="text-white/25 text-xs">Showing</span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 text-xs font-medium">
+                {activeSearch}
+              </span>
+              <span className="text-white/25 text-xs">at</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3">
+                  <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+                </svg>
+                {activeCompany}
+              </span>
+            </>
+          ) : activeCompany ? (
+            <>
+              <span className="text-white/25 text-xs">All roles at</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3">
+                  <rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>
+                </svg>
+                {activeCompany}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-white/25 text-xs">Results for</span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-500/10 border border-violet-500/20 text-violet-300 text-xs font-medium">
+                "{activeSearch}"
+              </span>
+            </>
+          )}
         </div>
       )}
 
@@ -947,25 +1086,33 @@ export default function JobsPage() {
         </select>
       </div>
 
+      <SavedSearchesPanel onRun={handleRunSavedSearch} />
       <CustomSitesPanel />
 
       {scrape.isPending && (
-        <div className="flex items-center gap-2 text-sm text-white/30 animate-pulse py-1">
-          <span className="w-4 h-4 border-2 border-white/20 border-t-violet-400 rounded-full animate-spin" />
-          Scraping LinkedIn, Indeed, Glassdoor, ZipRecruiter
-          {customSites.length > 0 ? `, ${customSites.map((s) => s.name).join(", ")}` : ""}
-          {companyFilter.trim()
-            ? ` for ${query.trim() ? `"${query.trim()}" at ` : ""}${companyFilter.trim()}…`
-            : ` for "${query}"…`}
+        <div className="flex items-center gap-2.5 text-sm text-white/30 animate-pulse py-1">
+          <span className="w-4 h-4 border-2 border-white/20 border-t-violet-400 rounded-full animate-spin shrink-0" />
+          <span>
+            {query.trim() && companyFilter.trim() ? (
+              <>Searching <span className="text-white/50">"{query.trim()}"</span> roles at <span className="text-emerald-400/70">{companyFilter.trim()}</span> across {selectedPlatforms.length} platform{selectedPlatforms.length !== 1 ? "s" : ""}…</>
+            ) : companyFilter.trim() ? (
+              <>Searching all roles at <span className="text-emerald-400/70">{companyFilter.trim()}</span>{customSites.length > 0 ? ` + ${customSites.map((s) => s.name).join(", ")}` : ""}…</>
+            ) : (
+              <>Scraping {selectedPlatforms.length} platform{selectedPlatforms.length !== 1 ? "s" : ""}{customSites.length > 0 ? ` + ${customSites.map((s) => s.name).join(", ")}` : ""} for <span className="text-white/50">"{query}"</span>…</>
+            )}
+          </span>
         </div>
       )}
 
       {!isBusy && (activeSearch || activeCompany) && data?.items.length === 0 && (
         <div className="flex flex-col items-center justify-center py-12 text-center gap-2">
+          <div className="w-10 h-10 rounded-xl bg-white/5 flex items-center justify-center text-white/20 mb-1">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          </div>
           <p className="text-white/30 text-sm">
-            No jobs found{activeCompany ? ` at ${activeCompany}` : ""}{activeSearch ? ` for "${activeSearch}"` : ""}
+            No jobs found{activeSearch && activeCompany ? ` for "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : ` for "${activeSearch}"`}
           </p>
-          <p className="text-white/20 text-xs">Try different keywords or check your filters</p>
+          <p className="text-white/20 text-xs">Try broader role keywords, different spelling, or add more platforms</p>
         </div>
       )}
 
@@ -974,8 +1121,8 @@ export default function JobsPage() {
           <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
           </div>
-          <p className="text-white/30 text-sm">Search for a role or company to get started</p>
-          <p className="text-white/20 text-xs">Scrapes LinkedIn, Indeed, Glassdoor & ZipRecruiter simultaneously</p>
+          <p className="text-white/30 text-sm">Search for a role, company, or both</p>
+          <p className="text-white/20 text-xs">Enter company + role to find specific openings at a target company</p>
         </div>
       )}
 
@@ -991,7 +1138,10 @@ export default function JobsPage() {
       </div>
 
       {data && data.total > 0 && (
-        <p className="text-xs text-white/20">{data.total} job{data.total !== 1 ? "s" : ""} found</p>
+        <p className="text-xs text-white/20">
+          {data.total} job{data.total !== 1 ? "s" : ""} found
+          {activeSearch && activeCompany ? ` — "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : activeSearch ? ` for "${activeSearch}"` : ""}
+        </p>
       )}
 
       <JobDetailModal
