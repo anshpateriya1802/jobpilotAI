@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import React, { useState } from "react";
 import { toast } from "sonner";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApplications, useUpdateApplication, useDeleteApplication, useAutoApply, useCancelAutoApply, useSimulateAutoApply, type AutoApplyResult } from "@/hooks/useApplications";
@@ -505,6 +505,9 @@ function AppDetailModal({
             <InterviewPrepPanel applicationId={current.id} />
           )}
 
+          {/* Resume Tailoring */}
+          <ResumeTailorPanel applicationId={current.id} />
+
           {/* Gmail email threads */}
           {emailThreads.length > 0 && (
             <div className="space-y-2">
@@ -611,12 +614,125 @@ function AppDetailModal({
   );
 }
 
+// ── Resume Tailor Panel ───────────────────────────────────────────────────
+type TailorSuggestion = { section: string; issue: string; action: string; example: string };
+type TailorData = { suggestions: TailorSuggestion[]; keywords_missing: string[]; keywords_present: string[]; overall_fit: string };
+
+function ResumeTailorPanel({ applicationId }: { applicationId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<TailorData | null>(null);
+
+  const handleGenerate = async () => {
+    setLoading(true);
+    try {
+      const { data: res } = await api.post(`/applications/${applicationId}/tailor-resume`);
+      setData(res.tailoring);
+      setOpen(true);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Failed to generate tailoring suggestions");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Resume Tailoring</p>
+        <button
+          onClick={open ? () => setOpen(false) : data ? () => setOpen(true) : handleGenerate}
+          disabled={loading}
+          className="text-xs text-emerald-400/70 hover:text-emerald-300 transition-colors flex items-center gap-1 disabled:opacity-50"
+        >
+          {loading ? (
+            <><span className="w-2.5 h-2.5 border border-emerald-400/30 border-t-emerald-300 rounded-full animate-spin" /> Analyzing…</>
+          ) : data ? (
+            open ? "Hide" : "Show suggestions"
+          ) : (
+            "✨ Tailor Resume"
+          )}
+        </button>
+      </div>
+
+      {open && data && (
+        <div className="space-y-4 text-xs">
+          {/* Overall fit */}
+          <div className="px-3 py-2 rounded-lg bg-emerald-500/8 border border-emerald-500/20">
+            <p className="text-emerald-300/70 font-medium mb-0.5">Overall fit</p>
+            <p className="text-white/60">{data.overall_fit}</p>
+          </div>
+
+          {/* Suggestions */}
+          {data.suggestions.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-white/30 font-semibold uppercase tracking-widest text-[10px]">Suggested Edits</p>
+              {data.suggestions.map((s, i) => (
+                <div key={i} className="p-3 rounded-lg bg-white/[0.03] border border-white/[0.06] space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/8 text-white/40 font-medium">{s.section}</span>
+                    <span className="text-white/35 text-[11px]">{s.issue}</span>
+                  </div>
+                  <p className="text-white/70 font-medium">{s.action}</p>
+                  {s.example && <p className="text-emerald-400/60 italic border-l-2 border-emerald-500/30 pl-2">{s.example}</p>}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Keywords */}
+          {(data.keywords_missing.length > 0 || data.keywords_present.length > 0) && (
+            <div className="space-y-2">
+              <p className="text-white/30 font-semibold uppercase tracking-widest text-[10px]">Keywords</p>
+              {data.keywords_missing.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {data.keywords_missing.map((kw) => (
+                    <span key={kw} className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/10 text-red-400/70 border border-red-500/15">
+                      + {kw}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {data.keywords_present.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {data.keywords_present.map((kw) => (
+                    <span key={kw} className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400/70 border border-emerald-500/15">
+                      ✓ {kw}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            onClick={handleGenerate}
+            disabled={loading}
+            className="text-[10px] text-white/20 hover:text-white/40 transition-colors"
+          >
+            Re-analyze
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── App Card ──────────────────────────────────────────────────────────────
-function AppCard({ app, onClick }: { app: Application; onClick: () => void }) {
+function AppCard({
+  app, onClick, draggable, onDragStart,
+}: {
+  app: Application;
+  onClick: () => void;
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent) => void;
+}) {
   return (
     <div
       className="cursor-pointer group p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] hover:border-white/[0.12] hover:bg-white/[0.05] transition-all space-y-3"
       onClick={onClick}
+      draggable={draggable}
+      onDragStart={onDragStart}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-3 min-w-0">
@@ -647,6 +763,120 @@ function AppCard({ app, onClick }: { app: Application; onClick: () => void }) {
   );
 }
 
+// ── Kanban Board ─────────────────────────────────────────────────────────
+const KANBAN_COLS: { status: ApplicationStatus; label: string; color: string; accent: string }[] = [
+  { status: "saved",      label: "Saved",      color: "border-white/10",       accent: "bg-white/10" },
+  { status: "applied",    label: "Applied",    color: "border-indigo-500/25",  accent: "bg-indigo-500/20" },
+  { status: "screening",  label: "Screening",  color: "border-amber-500/25",   accent: "bg-amber-500/20" },
+  { status: "interview",  label: "Interview",  color: "border-orange-500/25",  accent: "bg-orange-500/20" },
+  { status: "offer",      label: "Offer",      color: "border-emerald-500/25", accent: "bg-emerald-500/20" },
+  { status: "rejected",   label: "Rejected",   color: "border-red-500/20",     accent: "bg-red-500/20" },
+];
+
+function KanbanBoard({
+  apps,
+  onCardClick,
+  onStatusChange,
+}: {
+  apps: Application[];
+  onCardClick: (app: Application) => void;
+  onStatusChange: (appId: string, status: ApplicationStatus) => void;
+}) {
+  const [dragOver, setDragOver] = useState<ApplicationStatus | null>(null);
+  const dragIdRef = React.useRef<string | null>(null);
+
+  const grouped = KANBAN_COLS.reduce<Record<ApplicationStatus, Application[]>>(
+    (acc, col) => {
+      acc[col.status] = apps.filter((a) => a.status === col.status);
+      return acc;
+    },
+    {} as Record<ApplicationStatus, Application[]>,
+  );
+
+  return (
+    <div className="flex gap-3 overflow-x-auto pb-4 min-h-[500px]" style={{ scrollbarWidth: "thin" }}>
+      {KANBAN_COLS.map((col) => {
+        const colApps = grouped[col.status] ?? [];
+        const isOver = dragOver === col.status;
+        return (
+          <div
+            key={col.status}
+            className={`flex-shrink-0 w-56 flex flex-col rounded-2xl border transition-all ${col.color} ${
+              isOver ? "bg-white/[0.07] scale-[1.01]" : "bg-white/[0.02]"
+            }`}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(col.status); }}
+            onDragLeave={() => setDragOver(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(null);
+              if (dragIdRef.current) onStatusChange(dragIdRef.current, col.status);
+              dragIdRef.current = null;
+            }}
+          >
+            {/* Column header */}
+            <div className="p-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-white/60 tracking-wide">{col.label}</span>
+              <span className={`text-[11px] px-1.5 py-0.5 rounded-md font-semibold text-white/50 ${col.accent}`}>
+                {colApps.length}
+              </span>
+            </div>
+            {/* Cards */}
+            <div className="flex-1 px-2 pb-2 space-y-2 overflow-y-auto" style={{ scrollbarWidth: "thin" }}>
+              {colApps.map((app) => (
+                <div
+                  key={app.id}
+                  draggable
+                  onDragStart={(e) => {
+                    dragIdRef.current = app.id;
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  className="cursor-grab active:cursor-grabbing"
+                >
+                  <div
+                    className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.06] hover:border-white/[0.12] hover:bg-white/[0.07] transition-all space-y-2 select-none"
+                    onClick={() => onCardClick(app)}
+                  >
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500/20 to-indigo-500/20 border border-white/5 flex items-center justify-center text-white/40 text-xs font-bold shrink-0">
+                        {(app.job?.company?.[0] ?? "?").toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-white/80 truncate text-xs leading-tight">{app.job?.title ?? "Unknown"}</p>
+                        <p className="text-[11px] text-white/35 truncate">{app.job?.company}</p>
+                      </div>
+                    </div>
+                    {app.match_score != null && (
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex-1 h-1 bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              app.match_score >= 0.7 ? "bg-emerald-400" :
+                              app.match_score >= 0.4 ? "bg-yellow-400" : "bg-red-400"
+                            }`}
+                            style={{ width: `${Math.round(app.match_score * 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] text-white/30 shrink-0">{Math.round(app.match_score * 100)}%</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {colApps.length === 0 && (
+                <div className={`border border-dashed rounded-xl p-3 text-center transition-all ${
+                  isOver ? "border-white/20 bg-white/5" : "border-white/[0.04]"
+                }`}>
+                  <p className="text-[11px] text-white/15">Drop here</p>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const FILTER_STATUSES: (ApplicationStatus | "all")[] = [
   "all", "saved", "applying", "applied", "screening", "interview", "offer", "rejected",
 ];
@@ -654,8 +884,10 @@ const FILTER_STATUSES: (ApplicationStatus | "all")[] = [
 export default function ApplicationsPage() {
   const [filter, setFilter] = useState<ApplicationStatus | "all">("all");
   const [selectedApp, setSelectedApp] = useState<Application | null>(null);
-  const { data, isLoading } = useApplications(filter === "all" ? undefined : filter);
+  const [viewMode, setViewMode] = useState<"list" | "kanban">("list");
+  const { data, isLoading } = useApplications(viewMode === "kanban" ? undefined : (filter === "all" ? undefined : filter));
   const gmailSync = useGmailSync();
+  const updateApp = useUpdateApplication();
 
   const handleGmailSync = async () => {
     try {
@@ -667,6 +899,15 @@ export default function ApplicationsPage() {
     }
   };
 
+  const handleStatusChange = async (appId: string, status: ApplicationStatus) => {
+    try {
+      await updateApp.mutateAsync({ id: appId, status });
+      toast.success(`Moved to ${status}`);
+    } catch {
+      toast.error("Failed to update status");
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
@@ -674,31 +915,56 @@ export default function ApplicationsPage() {
           <h2 className="text-2xl font-bold text-white">Applications</h2>
           <p className="text-white/30 text-sm mt-1">Track and manage your job applications</p>
         </div>
-        <button
-          onClick={handleGmailSync}
-          disabled={gmailSync.isPending}
-          className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg border border-white/[0.08] text-white/40 hover:text-white/70 hover:border-white/20 hover:bg-white/5 transition-all disabled:opacity-50"
-        >
-          <svg className="w-3.5 h-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
-          {gmailSync.isPending ? "Syncing…" : "Sync Gmail"}
-        </button>
+        <div className="flex items-center gap-2">
+          {/* View toggle */}
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.04] border border-white/[0.06]">
+            <button
+              onClick={() => setViewMode("list")}
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md transition-all font-medium ${
+                viewMode === "list" ? "bg-white/10 text-white/80" : "text-white/30 hover:text-white/50"
+              }`}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              List
+            </button>
+            <button
+              onClick={() => setViewMode("kanban")}
+              className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-md transition-all font-medium ${
+                viewMode === "kanban" ? "bg-white/10 text-white/80" : "text-white/30 hover:text-white/50"
+              }`}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="11" rx="1"/><rect x="17" y="3" width="5" height="15" rx="1"/></svg>
+              Board
+            </button>
+          </div>
+          <button
+            onClick={handleGmailSync}
+            disabled={gmailSync.isPending}
+            className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg border border-white/[0.08] text-white/40 hover:text-white/70 hover:border-white/20 hover:bg-white/5 transition-all disabled:opacity-50"
+          >
+            <svg className="w-3.5 h-3.5 text-red-400" viewBox="0 0 24 24" fill="currentColor"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4l-8 5-8-5V6l8 5 8-5v2z"/></svg>
+            {gmailSync.isPending ? "Syncing…" : "Sync Gmail"}
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {FILTER_STATUSES.map((s) => (
-          <button
-            key={s}
-            onClick={() => setFilter(s)}
-            className={`text-xs px-3 py-1.5 rounded-lg border transition-all capitalize font-medium ${
-              filter === s
-                ? "bg-violet-500/15 text-violet-300 border-violet-500/30"
-                : "border-white/[0.06] text-white/40 hover:text-white/60 hover:bg-white/5"
-            }`}
-          >
-            {s}
-          </button>
-        ))}
-      </div>
+      {viewMode === "list" && (
+        <div className="flex flex-wrap gap-1.5">
+          {FILTER_STATUSES.map((s) => (
+            <button
+              key={s}
+              onClick={() => setFilter(s)}
+              className={`text-xs px-3 py-1.5 rounded-lg border transition-all capitalize font-medium ${
+                filter === s
+                  ? "bg-violet-500/15 text-violet-300 border-violet-500/30"
+                  : "border-white/[0.06] text-white/40 hover:text-white/60 hover:bg-white/5"
+              }`}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
 
       {isLoading && (
         <div className="flex items-center gap-2 text-white/30 text-sm py-4">
@@ -707,24 +973,34 @@ export default function ApplicationsPage() {
         </div>
       )}
 
-      {!isLoading && data?.items.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      {viewMode === "kanban" ? (
+        !isLoading && (
+          <KanbanBoard
+            apps={data?.items ?? []}
+            onCardClick={setSelectedApp}
+            onStatusChange={handleStatusChange}
+          />
+        )
+      ) : (
+        <>
+          {!isLoading && data?.items.length === 0 && (
+            <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
+              <div className="w-12 h-12 rounded-2xl bg-white/5 flex items-center justify-center text-white/20">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </div>
+              <p className="text-white/30 text-sm">No applications yet</p>
+              <p className="text-white/20 text-xs">Go save some jobs to start tracking</p>
+            </div>
+          )}
+          <div className="grid gap-3 md:grid-cols-2">
+            {data?.items.map((app) => (
+              <AppCard key={app.id} app={app} onClick={() => setSelectedApp(app)} />
+            ))}
           </div>
-          <p className="text-white/30 text-sm">No applications yet</p>
-          <p className="text-white/20 text-xs">Go save some jobs to start tracking</p>
-        </div>
-      )}
-
-      <div className="grid gap-3 md:grid-cols-2">
-        {data?.items.map((app) => (
-          <AppCard key={app.id} app={app} onClick={() => setSelectedApp(app)} />
-        ))}
-      </div>
-
-      {data && data.total > 0 && (
-        <p className="text-xs text-white/20">{data.total} total application{data.total !== 1 ? "s" : ""}</p>
+          {data && data.total > 0 && (
+            <p className="text-xs text-white/20">{data.total} total application{data.total !== 1 ? "s" : ""}</p>
+          )}
+        </>
       )}
 
       <AppDetailModal

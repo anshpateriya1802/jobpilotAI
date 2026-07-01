@@ -244,6 +244,95 @@ async def generate_interview_prep(
         raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
 
 
+@router.post("/{application_id}/tailor-resume")
+async def tailor_resume(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    """AI: suggest specific resume edits to match this job's requirements."""
+    app = await app_service.get(application_id, current_user.id)
+    job = app.job
+    if not job:
+        raise HTTPException(status_code=400, detail="Job not found for this application.")
+    resume_text = getattr(current_user, "resume_text", None) or ""
+    if not resume_text:
+        raise HTTPException(status_code=400, detail="Upload a resume first.")
+
+    try:
+        from backend.ai.registry import get_ai_provider
+        from backend.ai.base import CompletionRequest
+
+        prompt = (
+            f"You are a professional resume coach. Analyze this job description and resume, "
+            f"then provide specific actionable suggestions to tailor the resume for the job.\n\n"
+            f"Job title: {job.title or 'the role'}\n"
+            f"Company: {job.company or 'the company'}\n"
+            f"Job description:\n{(job.description or '')[:2500]}\n\n"
+            f"Current resume:\n{resume_text[:2500]}\n\n"
+            "Return JSON only:\n"
+            "{\"suggestions\": [{\"section\": str, \"issue\": str, \"action\": str, \"example\": str}], "
+            "\"keywords_missing\": [str], \"keywords_present\": [str], \"overall_fit\": str}"
+        )
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        import json as _json
+        result = _json.loads(resp.content)
+        return {"tailoring": result, "application_id": str(application_id)}
+    except ValueError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
+
+
+@router.post("/{application_id}/timeline")
+async def add_timeline_event(
+    application_id: uuid.UUID,
+    event: dict,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Append a note/event to application timeline stored in notes field."""
+    from datetime import datetime, timezone
+    import json as _json
+    app = await app_service.get(application_id, current_user.id)
+    repo = ApplicationRepository(db)
+
+    raw = getattr(app, "notes", None) or ""
+    try:
+        timeline: list = _json.loads(raw) if raw.startswith("[") else []
+    except Exception:
+        timeline = []
+
+    entry = {
+        "id": str(uuid.uuid4()),
+        "type": event.get("type", "note"),
+        "text": str(event.get("text", ""))[:2000],
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    timeline.append(entry)
+    await repo.update(app, {"notes": _json.dumps(timeline)})
+    return {"timeline": timeline, "application_id": str(application_id)}
+
+
+@router.get("/{application_id}/timeline")
+async def get_timeline(
+    application_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    import json as _json
+    app = await app_service.get(application_id, current_user.id)
+    raw = getattr(app, "notes", None) or ""
+    try:
+        timeline = _json.loads(raw) if raw.startswith("[") else []
+    except Exception:
+        timeline = []
+    return {"timeline": timeline, "application_id": str(application_id)}
+
+
 # ── Auto-apply ──────────────────────────────────────────────────────────────
 
 class AutoApplyRequest(BaseModel):
