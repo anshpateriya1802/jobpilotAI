@@ -271,6 +271,49 @@ async def run_saved_search(
     return {"jobs": jobs, "new_count": len(new_jobs), "total": len(jobs), "search": search}
 
 
+@router.post("/suggestions")
+async def get_search_suggestions(current_user: User = Depends(get_current_user)) -> dict:
+    """AI: analyze resume and return suggested job titles + target companies."""
+    resume_text = getattr(current_user, "resume_text", None) or ""
+    if not resume_text:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail="Upload a resume first to get suggestions.")
+
+    from backend.ai.registry import get_ai_provider
+    from backend.ai.base import CompletionRequest
+    import json as _json
+
+    prompt = (
+        "Analyze this resume and suggest the best job search terms for this candidate.\n\n"
+        f"Resume:\n{resume_text[:3000]}\n\n"
+        "Return JSON only:\n"
+        "{\n"
+        "  \"roles\": [str],\n"
+        "  \"target_companies\": [{\"name\": str, \"reason\": str}],\n"
+        "  \"skills_highlight\": [str],\n"
+        "  \"seniority\": str,\n"
+        "  \"tip\": str\n"
+        "}\n\n"
+        "roles: 5 specific job titles that match this candidate's experience (be specific, not generic).\n"
+        "target_companies: 5 companies that would be a great fit and why.\n"
+        "skills_highlight: 6 key skills from the resume that should be emphasized in searches.\n"
+        "seniority: one of junior/mid/senior/lead/staff/principal.\n"
+        "tip: one specific actionable tip to improve their job search."
+    )
+    try:
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        result = _json.loads(resp.content)
+        return {"suggestions": result}
+    except ValueError as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=500, detail=f"AI analysis failed: {str(e)}")
+
+
 @router.get("/resume/parsed")
 async def get_parsed_resume(current_user: User = Depends(get_current_user)) -> dict:
     if not current_user.resume_text:

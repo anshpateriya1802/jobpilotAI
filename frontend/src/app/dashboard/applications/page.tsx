@@ -508,6 +508,9 @@ function AppDetailModal({
           {/* Resume Tailoring */}
           <ResumeTailorPanel applicationId={current.id} />
 
+          {/* Timeline Notes */}
+          <TimelinePanel applicationId={current.id} />
+
           {/* Gmail email threads */}
           {emailThreads.length > 0 && (
             <div className="space-y-2">
@@ -611,6 +614,98 @@ function AppDetailModal({
         />
       )}
     </>
+  );
+}
+
+// ── Timeline Notes Panel ──────────────────────────────────────────────────
+type TimelineEntry = { id: string; type: string; text: string; created_at: string };
+
+function TimelinePanel({ applicationId }: { applicationId: string }) {
+  const qc = useQueryClient();
+  const [entries, setEntries] = React.useState<TimelineEntry[]>([]);
+  const [loaded, setLoaded] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+
+  const load = async () => {
+    try {
+      const { data } = await api.get(`/applications/${applicationId}/timeline`);
+      setEntries(data.timeline ?? []);
+      setLoaded(true);
+      setOpen(true);
+    } catch {
+      toast.error("Failed to load notes");
+    }
+  };
+
+  const handleAdd = async () => {
+    if (!text.trim()) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post(`/applications/${applicationId}/timeline`, { type: "note", text: text.trim() });
+      setEntries(data.timeline ?? []);
+      setText("");
+    } catch {
+      toast.error("Failed to save note");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Notes &amp; Timeline</p>
+        <button
+          onClick={loaded ? () => setOpen((o) => !o) : load}
+          className="text-xs text-white/30 hover:text-white/60 transition-colors"
+        >
+          {loaded ? (open ? "Hide" : `Show (${entries.length})`) : "Load"}
+        </button>
+      </div>
+      {open && (
+        <div className="space-y-3">
+          {entries.length === 0 ? (
+            <p className="text-xs text-white/20 italic">No notes yet</p>
+          ) : (
+            <div className="space-y-2 max-h-48 overflow-y-auto">
+              {[...entries].reverse().map((e) => (
+                <div key={e.id} className="flex gap-2.5">
+                  <div className="flex flex-col items-center">
+                    <div className="w-1.5 h-1.5 rounded-full bg-violet-400/50 mt-1 shrink-0" />
+                    <div className="w-px flex-1 bg-white/[0.05] mt-1" />
+                  </div>
+                  <div className="pb-3 flex-1 min-w-0">
+                    <p className="text-xs text-white/60 leading-relaxed">{e.text}</p>
+                    <p className="text-[10px] text-white/20 mt-0.5">
+                      {new Date(e.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={2}
+              placeholder="Add a note…"
+              className="flex-1 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-white/70 text-xs placeholder-white/20 focus:outline-none focus:border-violet-500/40 resize-none"
+              onKeyDown={(e) => { if (e.key === "Enter" && e.metaKey) handleAdd(); }}
+            />
+            <button
+              onClick={handleAdd}
+              disabled={saving || !text.trim()}
+              className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-white/40 hover:text-white/70 text-xs transition-all disabled:opacity-30 self-end"
+            >
+              {saving ? "…" : "Add"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

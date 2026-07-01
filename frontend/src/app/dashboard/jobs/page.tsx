@@ -14,6 +14,7 @@ import {
 import { SimProgress } from "@/components/SimProgress";
 import { useCustomSites, useAddCustomSite, useRemoveCustomSite } from "@/hooks/useCustomSites";
 import { useSavedSearches, useSaveSearch, useDeleteSavedSearch, useRunSavedSearch, type SavedSearch } from "@/hooks/useSavedSearches";
+import { useSearchSuggestions, type SearchSuggestions } from "@/hooks/useSearchSuggestions";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -634,6 +635,93 @@ function JobCard({ job, savedAppId, onClick }: { job: Job; savedAppId: string | 
   );
 }
 
+// ── AI Smart Suggestions Panel ────────────────────────────────────────────
+function SmartSuggestionsPanel({
+  onSelectRole,
+  onSelectCompany,
+}: {
+  onSelectRole: (role: string) => void;
+  onSelectCompany: (company: string) => void;
+}) {
+  const getSuggestions = useSearchSuggestions();
+  const [suggestions, setSuggestions] = useState<SearchSuggestions | null>(null);
+
+  const handleGenerate = async () => {
+    try {
+      const res = await getSuggestions.mutateAsync();
+      setSuggestions(res.suggestions);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Failed to generate suggestions");
+    }
+  };
+
+  return (
+    <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-white/30 uppercase tracking-widest">AI Suggestions</p>
+        <button
+          onClick={suggestions ? () => setSuggestions(null) : handleGenerate}
+          disabled={getSuggestions.isPending}
+          className="text-xs text-violet-400/70 hover:text-violet-300 transition-colors flex items-center gap-1 disabled:opacity-50"
+        >
+          {getSuggestions.isPending ? (
+            <><span className="w-2.5 h-2.5 border border-violet-400/30 border-t-violet-300 rounded-full animate-spin inline-block" /> Analyzing…</>
+          ) : suggestions ? "Hide" : "✨ From my resume"}
+        </button>
+      </div>
+
+      {suggestions && (
+        <div className="space-y-3">
+          {/* Seniority + tip */}
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300/80 capitalize font-semibold border border-violet-500/20">
+              {suggestions.seniority}
+            </span>
+          </div>
+
+          {/* Suggested roles */}
+          <div>
+            <p className="text-[10px] text-white/25 font-semibold uppercase tracking-widest mb-1.5">Roles for you</p>
+            <div className="flex flex-wrap gap-1.5">
+              {suggestions.roles.map((role) => (
+                <button
+                  key={role}
+                  onClick={() => onSelectRole(role)}
+                  className="text-xs px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-300/80 border border-indigo-500/15 hover:bg-indigo-500/20 hover:text-indigo-200 transition-colors"
+                >
+                  {role}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Target companies */}
+          <div>
+            <p className="text-[10px] text-white/25 font-semibold uppercase tracking-widest mb-1.5">Target companies</p>
+            <div className="space-y-1.5">
+              {suggestions.target_companies.map((co) => (
+                <button
+                  key={co.name}
+                  onClick={() => onSelectCompany(co.name)}
+                  className="w-full text-left flex items-start gap-2 group"
+                >
+                  <span className="text-xs text-emerald-300/80 font-medium shrink-0 group-hover:text-emerald-200 transition-colors">{co.name}</span>
+                  <span className="text-[10px] text-white/25 leading-tight truncate">{co.reason}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Tip */}
+          <div className="px-2.5 py-2 rounded-lg bg-amber-500/5 border border-amber-500/15">
+            <p className="text-[10px] text-amber-300/60 leading-relaxed">{suggestions.tip}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Saved searches panel ─────────────────────────────────────────────────
 function SavedSearchesPanel({
   onRun,
@@ -1173,6 +1261,10 @@ export default function JobsPage() {
         </select>
       </div>
 
+      <SmartSuggestionsPanel
+        onSelectRole={(role) => { setQuery(role); setResultFilter(""); }}
+        onSelectCompany={(company) => { setCompanyFilter(company); setResultFilter(""); }}
+      />
       <SavedSearchesPanel onRun={handleRunSavedSearch} />
       <CustomSitesPanel />
 
