@@ -35,3 +35,18 @@ export function useDeleteSavedSearch() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["saved-searches"] }),
   });
 }
+
+export type AlertRunResult = {
+  jobs: { id: string; title: string; company: string; location: string; source: string; job_url: string }[];
+  new_count: number;
+  total: number;
+};
+
+export function useRunSavedSearch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string): Promise<AlertRunResult> =>
+      api.post(`/auth/searches/${id}/run`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["saved-searches"] }),
+  });
+}

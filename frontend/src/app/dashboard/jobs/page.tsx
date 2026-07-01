@@ -13,7 +13,7 @@ import {
 } from "@/hooks/useApplications";
 import { SimProgress } from "@/components/SimProgress";
 import { useCustomSites, useAddCustomSite, useRemoveCustomSite } from "@/hooks/useCustomSites";
-import { useSavedSearches, useSaveSearch, useDeleteSavedSearch, type SavedSearch } from "@/hooks/useSavedSearches";
+import { useSavedSearches, useSaveSearch, useDeleteSavedSearch, useRunSavedSearch, type SavedSearch } from "@/hooks/useSavedSearches";
 import { api } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -642,35 +642,74 @@ function SavedSearchesPanel({
 }) {
   const { data: searches = [] } = useSavedSearches();
   const deleteSearch = useDeleteSavedSearch();
+  const runAlert = useRunSavedSearch();
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [alertResults, setAlertResults] = useState<Record<string, { new_count: number; total: number }>>({});
 
   if (searches.length === 0) return null;
+
+  const handleRunAlert = async (s: SavedSearch) => {
+    setRunningId(s.id);
+    try {
+      const res = await runAlert.mutateAsync(s.id);
+      setAlertResults((prev) => ({ ...prev, [s.id]: { new_count: res.new_count, total: res.total } }));
+      toast.success(`Alert: ${res.new_count} new job${res.new_count !== 1 ? "s" : ""} found (${res.total} total)`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Alert run failed");
+    } finally {
+      setRunningId(null);
+    }
+  };
 
   return (
     <div className="rounded-xl bg-white/[0.02] border border-white/[0.05] p-4 space-y-3">
       <p className="text-xs font-semibold text-white/30 uppercase tracking-widest">Saved searches</p>
       <div className="flex flex-wrap gap-2">
-        {searches.map((s) => (
-          <div key={s.id} className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] group">
-            <button
-              onClick={() => onRun(s)}
-              className="text-xs text-white/60 hover:text-white transition-colors text-left"
-            >
-              {s.company_name && s.query ? (
-                <><span className="text-violet-300/80">{s.query}</span> <span className="text-white/30">at</span> <span className="text-emerald-300/80">{s.company_name}</span></>
-              ) : s.company_name ? (
-                <span className="text-emerald-300/80">{s.company_name}</span>
-              ) : (
-                <span className="text-white/60">{s.query}</span>
+        {searches.map((s) => {
+          const alertInfo = alertResults[s.id];
+          const isRunning = runningId === s.id;
+          return (
+            <div key={s.id} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07] group">
+              <button
+                onClick={() => onRun(s)}
+                className="text-xs text-white/60 hover:text-white transition-colors text-left"
+              >
+                {s.company_name && s.query ? (
+                  <><span className="text-violet-300/80">{s.query}</span> <span className="text-white/30">at</span> <span className="text-emerald-300/80">{s.company_name}</span></>
+                ) : s.company_name ? (
+                  <span className="text-emerald-300/80">{s.company_name}</span>
+                ) : (
+                  <span className="text-white/60">{s.query}</span>
+                )}
+              </button>
+              {/* New count badge */}
+              {alertInfo && alertInfo.new_count > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold shrink-0">
+                  +{alertInfo.new_count}
+                </span>
               )}
-            </button>
-            <button
-              onClick={() => deleteSearch.mutate(s.id)}
-              className="text-white/15 hover:text-red-400 transition-colors ml-1 opacity-0 group-hover:opacity-100"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 6 6 18M6 6l12 12"/></svg>
-            </button>
-          </div>
-        ))}
+              {/* Run alert bell */}
+              <button
+                onClick={() => handleRunAlert(s)}
+                disabled={isRunning}
+                title="Run alert: check for new jobs"
+                className="text-white/15 hover:text-amber-400 transition-colors opacity-0 group-hover:opacity-100 disabled:opacity-50 shrink-0"
+              >
+                {isRunning ? (
+                  <span className="w-3 h-3 border border-amber-400/30 border-t-amber-300 rounded-full animate-spin block" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                )}
+              </button>
+              <button
+                onClick={() => deleteSearch.mutate(s.id)}
+                className="text-white/15 hover:text-red-400 transition-colors opacity-0 group-hover:opacity-100 shrink-0"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

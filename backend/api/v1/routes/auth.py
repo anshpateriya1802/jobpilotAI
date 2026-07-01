@@ -213,6 +213,64 @@ async def delete_saved_search(
     return updated
 
 
+@router.post("/searches/{search_id}/run")
+async def run_saved_search(
+    search_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Re-run a saved search and return new jobs since last run. Updates last_run_at + seen job ids."""
+    from datetime import datetime, timezone
+    user_repo = UserRepository(db)
+    user = await user_repo.get(current_user.id)
+    searches: list[dict] = json.loads(getattr(user, "saved_searches", None) or "[]")
+    search = next((s for s in searches if s.get("id") == search_id), None)
+    if not search:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="Saved search not found")
+
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from backend.scraper.providers.jobspy_provider import scrape_sync
+    from backend.services.job import JobService
+    from backend.repositories.job import JobRepository
+    from backend.schemas.job import JobCreate
+
+    loop = asyncio.get_event_loop()
+    _exec = ThreadPoolExecutor(max_workers=2)
+    job_list: list[JobCreate] = await loop.run_in_executor(
+        _exec,
+        lambda: scrape_sync(
+            search.get("query") or "",
+            search.get("location") or None,
+            20, None, None, None, None, [], search.get("sites") or [],
+            search.get("company_name") or None,
+        ),
+    )
+    job_service = JobService(JobRepository(db))
+    jobs = []
+    for job_in in job_list:
+        job, _ = await job_service.upsert_from_scrape(job_in)
+        jobs.append({"id": str(job.id), "title": job.title, "company": job.company,
+                     "location": job.location, "external_id": job.external_id,
+                     "source": job.source, "job_url": job.job_url})
+
+    seen_ids: set = set(search.get("seen_ids") or [])
+    new_jobs = [j for j in jobs if j.get("external_id") and j["external_id"] not in seen_ids]
+    all_ids = list(seen_ids | {j["external_id"] for j in jobs if j.get("external_id")})
+
+    for s in searches:
+        if s.get("id") == search_id:
+            s["last_run_at"] = datetime.now(timezone.utc).isoformat()
+            s["last_count"] = len(jobs)
+            s["new_count"] = len(new_jobs)
+            s["seen_ids"] = all_ids[-200:]
+            break
+
+    await user_repo.update(user, {"saved_searches": json.dumps(searches)})
+    return {"jobs": jobs, "new_count": len(new_jobs), "total": len(jobs), "search": search}
+
+
 @router.get("/resume/parsed")
 async def get_parsed_resume(current_user: User = Depends(get_current_user)) -> dict:
     if not current_user.resume_text:
