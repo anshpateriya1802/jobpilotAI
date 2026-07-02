@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { useJobs } from "@/hooks/useJobs";
+import { useAuthStore } from "@/store/auth";
 import {
   useCreateApplication,
   useUpdateApplication,
@@ -895,6 +896,7 @@ function CustomSitesPanel() {
 // ── Main Page ─────────────────────────────────────────────────────────────
 export default function JobsPage() {
   const qc = useQueryClient();
+  const { user } = useAuthStore();
   const [query, setQuery] = useState("");
   const [companyFilter, setCompanyFilter] = useState("");
   const [location, setLocation] = useState("");
@@ -1148,6 +1150,21 @@ export default function JobsPage() {
             className="h-10 px-4 rounded-xl bg-white/5 border border-white/10 text-white/40 hover:text-white/60 text-sm transition-all"
           >
             Clear
+          </button>
+        )}
+        {/* Fill from user preferences */}
+        {user && (user.target_roles?.length > 0 || user.preferred_locations?.length > 0) && !query && !companyFilter && (
+          <button
+            onClick={() => {
+              if (user.target_roles?.length > 0) setQuery(user.target_roles[0]);
+              if (user.preferred_locations?.length > 0) setLocation(user.preferred_locations[0]);
+              if (user.preferred_work_mode === "remote") setIsRemote(true);
+            }}
+            className="h-10 px-3 rounded-xl bg-violet-500/10 border border-violet-500/20 text-violet-300/70 hover:text-violet-200 hover:bg-violet-500/15 text-xs transition-all flex items-center gap-1.5"
+            title="Fill search from your job preferences"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z"/><path d="M12 8v4l3 3"/></svg>
+            My preferences
           </button>
         )}
       </div>
