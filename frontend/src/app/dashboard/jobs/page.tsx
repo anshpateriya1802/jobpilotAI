@@ -979,6 +979,9 @@ export default function JobsPage() {
   const [hoursOld, setHoursOld] = useState(0);
   const [activeSearch, setActiveSearch] = useState("");
   const [activeCompany, setActiveCompany] = useState("");
+  const [recentSearches, setRecentSearches] = useState<{query: string; company: string}[]>(() => {
+    try { return JSON.parse(localStorage.getItem("jp_recent_searches") ?? "[]"); } catch { return []; }
+  });
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
   const [resultFilter, setResultFilter] = useState("");
@@ -1027,6 +1030,15 @@ export default function JobsPage() {
       const c = override?.company_name !== undefined ? override.company_name : companyFilter.trim();
       setActiveSearch(q);
       setActiveCompany(c);
+      if (q || c) {
+        setRecentSearches((prev) => {
+          const entry = { query: q, company: c };
+          const filtered = prev.filter((r) => !(r.query === q && r.company === c));
+          const next = [entry, ...filtered].slice(0, 6);
+          try { localStorage.setItem("jp_recent_searches", JSON.stringify(next)); } catch {}
+          return next;
+        });
+      }
       if (result.total === 0) {
         toast.warning(q && c ? `No "${q}" jobs found at ${c}` : c ? `No jobs found at ${c}` : `No results for "${q}"`);
       } else {
@@ -1269,6 +1281,27 @@ export default function JobsPage() {
           </button>
         )}
       </div>
+      {/* Recent searches */}
+      {recentSearches.length > 0 && !activeSearch && !activeCompany && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] text-white/20 font-medium uppercase tracking-widest shrink-0">Recent:</span>
+          {recentSearches.map((r, i) => (
+            <button
+              key={i}
+              onClick={() => {
+                setQuery(r.query); setCompanyFilter(r.company); setResultFilter("");
+                scrape.mutate({ query: r.query, company_name: r.company });
+              }}
+              className="text-xs px-2.5 py-1 rounded-lg bg-white/[0.03] border border-white/[0.06] text-white/40 hover:text-white/70 hover:bg-white/[0.06] transition-all"
+            >
+              {r.query && r.company ? <><span className="text-violet-300/70">{r.query}</span> <span className="text-white/20">at</span> <span className="text-emerald-300/70">{r.company}</span></> : r.query || r.company}
+            </button>
+          ))}
+          <button onClick={() => { setRecentSearches([]); localStorage.removeItem("jp_recent_searches"); }}
+            className="text-[10px] text-white/15 hover:text-white/35 transition-colors">clear</button>
+        </div>
+      )}
+
       {/* Active search context badge */}
       {(activeCompany || activeSearch) && (
         <div className="flex items-center gap-2 flex-wrap">
