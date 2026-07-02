@@ -138,6 +138,24 @@ function MissingFieldsDialog({
 }
 
 // ── Job Detail Modal ──────────────────────────────────────────────────────
+// ── Keyword Highlighter ────────────────────────────────────────────────────
+function HighlightedText({ text, keywords }: { text: string; keywords: string[] }) {
+  if (!keywords.length || !text) return <span className="text-sm text-muted-foreground whitespace-pre-line">{text}</span>;
+  const pattern = new RegExp(`\\b(${keywords.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi");
+  const parts = text.split(pattern);
+  return (
+    <span className="text-sm text-muted-foreground whitespace-pre-line leading-relaxed">
+      {parts.map((part, i) =>
+        pattern.test(part) ? (
+          <mark key={i} className="bg-violet-500/20 text-violet-200 rounded px-0.5">{part}</mark>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      )}
+    </span>
+  );
+}
+
 // ── Similar Jobs Panel ────────────────────────────────────────────────────
 function SimilarJobsPanel({ jobId, onJobClick }: { jobId: string; onJobClick: () => void }) {
   const { data, isLoading } = useQuery<{ items: Job[]; total: number }>({
@@ -192,12 +210,18 @@ function JobDetailModal({
   savedAppId: string | null;
   onSaved: (appId: string) => void;
 }) {
+  const { user } = useAuthStore();
   const createApp = useCreateApplication();
   const updateApp = useUpdateApplication();
   const autoApply = useAutoApply();
   const simulateApply = useSimulateAutoApply();
   const cancelApply = useCancelAutoApply();
   const [missingFields, setMissingFields] = useState<{ field: string; label: string }[] | null>(null);
+
+  // Skills from user's resume + job requirements to highlight in description
+  const highlightKeywords: string[] = job
+    ? [...(job.skills_required ?? []), ...(user?.target_roles ?? [])].filter(Boolean)
+    : [];
 
   // LinkedIn
   const { data: linkedInStatus } = useLinkedInStatus();
@@ -365,8 +389,13 @@ function JobDetailModal({
           {/* Description */}
           {job.description && (
             <div>
-              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">Description</p>
-              <p className="text-sm text-muted-foreground whitespace-pre-line line-clamp-10">{job.description}</p>
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+                Description
+                {highlightKeywords.length > 0 && <span className="ml-2 text-[10px] text-violet-400/50 normal-case font-normal">skills highlighted</span>}
+              </p>
+              <div className="line-clamp-10">
+                <HighlightedText text={job.description} keywords={highlightKeywords} />
+              </div>
             </div>
           )}
 
@@ -956,6 +985,8 @@ export default function JobsPage() {
   const [sortBy, setSortBy] = useState<"default" | "salary_asc" | "salary_desc" | "company">("default");
   const [salaryMinFilter, setSalaryMinFilter] = useState(0);
   const [onlyWithSalary, setOnlyWithSalary] = useState(false);
+  const [bulkSelected, setBulkSelected] = useState<Set<string>>(new Set());
+  const [bulkSaving, setBulkSaving] = useState(false);
   const [resultsWanted, setResultsWanted] = useState(20);
   const allPlatformKeys = PLATFORMS.map((p) => p.key);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
@@ -1058,6 +1089,24 @@ export default function JobsPage() {
     setCompanyFilter("");
     setLocation("");
     setScrapeResult(null);
+  };
+
+  const handleBulkSave = async () => {
+    if (bulkSelected.size === 0) return;
+    setBulkSaving(true);
+    const jobs = displayedJobs.filter((j) => bulkSelected.has(j.id));
+    let saved = 0;
+    for (const job of jobs) {
+      if (savedApps[job.id]) continue;
+      try {
+        const { data } = await api.post("/applications", { job_id: job.id, status: "saved" });
+        setSavedApps((prev) => ({ ...prev, [job.id]: data.id }));
+        saved++;
+      } catch { /* skip already saved */ }
+    }
+    setBulkSaving(false);
+    setBulkSelected(new Set());
+    toast.success(`${saved} job${saved !== 1 ? "s" : ""} saved to applications`);
   };
 
   const handleRunSavedSearch = (s: SavedSearch) => {
@@ -1459,14 +1508,68 @@ export default function JobsPage() {
         </div>
       )}
 
+      {/* Bulk select bar */}
+      {data && displayedJobs.length > 0 && (
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => {
+              if (bulkSelected.size === displayedJobs.length) {
+                setBulkSelected(new Set());
+              } else {
+                setBulkSelected(new Set(displayedJobs.map((j) => j.id)));
+              }
+            }}
+            className="text-xs text-white/30 hover:text-white/60 transition-colors"
+          >
+            {bulkSelected.size === displayedJobs.length ? "Deselect all" : "Select all"}
+          </button>
+          {bulkSelected.size > 0 && (
+            <>
+              <span className="text-xs text-white/20">{bulkSelected.size} selected</span>
+              <button
+                onClick={handleBulkSave}
+                disabled={bulkSaving}
+                className="text-xs px-3 py-1.5 rounded-lg bg-violet-600/20 text-violet-300 border border-violet-500/25 hover:bg-violet-600/30 transition-colors disabled:opacity-50"
+              >
+                {bulkSaving ? "Saving…" : `Save ${bulkSelected.size} to applications`}
+              </button>
+              <button onClick={() => setBulkSelected(new Set())} className="text-xs text-white/20 hover:text-white/40 transition-colors">
+                Clear
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-3 md:grid-cols-2">
         {displayedJobs.map((job) => (
-          <JobCard
-            key={job.id}
-            job={job}
-            savedAppId={savedApps[job.id] ?? null}
-            onClick={() => setSelectedJob(job)}
-          />
+          <div key={job.id} className="relative group/sel">
+            {/* Selection checkbox */}
+            <div
+              className={`absolute top-3 left-3 z-10 w-4 h-4 rounded border transition-all cursor-pointer ${
+                bulkSelected.has(job.id)
+                  ? "bg-violet-500 border-violet-400"
+                  : "bg-white/5 border-white/20 opacity-0 group-hover/sel:opacity-100"
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setBulkSelected((prev) => {
+                  const next = new Set(prev);
+                  next.has(job.id) ? next.delete(job.id) : next.add(job.id);
+                  return next;
+                });
+              }}
+            >
+              {bulkSelected.has(job.id) && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" className="w-full h-full p-0.5"><polyline points="20 6 9 17 4 12"/></svg>
+              )}
+            </div>
+            <JobCard
+              job={job}
+              savedAppId={savedApps[job.id] ?? null}
+              onClick={() => setSelectedJob(job)}
+            />
+          </div>
         ))}
       </div>
 
