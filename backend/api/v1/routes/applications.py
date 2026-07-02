@@ -244,6 +244,58 @@ async def generate_interview_prep(
         raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
 
 
+@router.post("/{application_id}/draft-email")
+async def draft_email(
+    application_id: uuid.UUID,
+    body: dict,
+    current_user: User = Depends(get_current_user),
+    app_service: ApplicationService = Depends(get_application_service),
+) -> dict:
+    """AI: draft a follow-up / thank-you / inquiry email for this application."""
+    app = await app_service.get(application_id, current_user.id)
+    job = app.job
+    if not job:
+        raise HTTPException(status_code=400, detail="Job not found for this application.")
+
+    email_type = body.get("type", "follow_up")
+    type_hints = {
+        "follow_up": "a polite follow-up email asking about the status of the application, sent 1-2 weeks after applying",
+        "thank_you": "a thank-you email after an interview, expressing appreciation and reiterating interest",
+        "withdraw": "a professional email to withdraw the application gracefully",
+        "inquiry": "an initial cold outreach / inquiry email about potential opportunities at the company",
+    }
+    hint = type_hints.get(email_type, type_hints["follow_up"])
+
+    try:
+        from backend.ai.registry import get_ai_provider
+        from backend.ai.base import CompletionRequest
+
+        candidate_name = getattr(current_user, "full_name", None) or "the candidate"
+        resume_snippet = (getattr(current_user, "resume_text", None) or "")[:800]
+
+        prompt = (
+            f"Draft {hint}.\n\n"
+            f"Candidate: {candidate_name}\n"
+            f"Job title: {job.title or 'the role'}\n"
+            f"Company: {job.company or 'the company'}\n"
+            f"Application status: {app.status}\n"
+            f"Resume highlights:\n{resume_snippet}\n\n"
+            "Return JSON only: {\"subject\": str, \"body\": str}\n"
+            "Keep the email concise (3-4 sentences for follow-up/thank-you, 5-6 for inquiry). "
+            "Professional but warm tone. No placeholder brackets — fill in all content."
+        )
+        provider = get_ai_provider()
+        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        resp = await provider.complete(req)
+        import json as _json
+        result = _json.loads(resp.content)
+        return {"email": result, "application_id": str(application_id), "type": email_type}
+    except ValueError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI generation failed: {str(e)}")
+
+
 @router.post("/{application_id}/tailor-resume")
 async def tailor_resume(
     application_id: uuid.UUID,

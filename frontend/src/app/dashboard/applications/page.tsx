@@ -177,6 +177,80 @@ function CoverLetterPanel({ applicationId, coverLetter }: { applicationId: strin
   );
 }
 
+// ── Draft Email Panel ─────────────────────────────────────────────────────
+const EMAIL_TYPES = [
+  { value: "follow_up", label: "Follow-up" },
+  { value: "thank_you", label: "Thank you" },
+  { value: "inquiry", label: "Inquiry" },
+  { value: "withdraw", label: "Withdraw" },
+] as const;
+
+function DraftEmailPanel({ applicationId }: { applicationId: string }) {
+  const [emailType, setEmailType] = useState<"follow_up" | "thank_you" | "inquiry" | "withdraw">("follow_up");
+  const [email, setEmail] = useState<{ subject: string; body: string } | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    try {
+      const { data } = await api.post(`/applications/${applicationId}/draft-email`, { type: emailType });
+      setEmail(data.email);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail ?? "Failed to draft email");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleCopy = () => {
+    if (!email) return;
+    navigator.clipboard.writeText(`Subject: ${email.subject}\n\n${email.body}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between">
+        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Draft Email</p>
+        <div className="flex items-center gap-2">
+          <select
+            value={emailType}
+            onChange={(e) => { setEmailType(e.target.value as typeof emailType); setEmail(null); }}
+            className="text-xs px-2 py-0.5 rounded bg-white/5 border border-white/10 text-white/40 focus:outline-none [&>option]:bg-[#0a0915]"
+          >
+            {EMAIL_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+          </select>
+          <button
+            onClick={email ? handleCopy : handleGenerate}
+            disabled={generating}
+            className="text-xs text-blue-400/70 hover:text-blue-300 transition-colors flex items-center gap-1 disabled:opacity-50"
+          >
+            {generating ? (
+              <><span className="w-2.5 h-2.5 border border-blue-400/30 border-t-blue-300 rounded-full animate-spin" /> Drafting…</>
+            ) : email ? (
+              copied ? "Copied!" : "Copy"
+            ) : "✨ Draft"}
+          </button>
+          {email && (
+            <button onClick={handleGenerate} disabled={generating} className="text-[10px] text-white/20 hover:text-white/40 transition-colors">↺</button>
+          )}
+        </div>
+      </div>
+      {email && (
+        <div className="space-y-2 text-xs">
+          <div className="px-3 py-2 rounded-lg bg-blue-500/5 border border-blue-500/15">
+            <p className="text-blue-300/60 font-medium text-[10px] mb-0.5">Subject</p>
+            <p className="text-white/60">{email.subject}</p>
+          </div>
+          <p className="text-white/50 whitespace-pre-line leading-relaxed px-1">{email.body}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Interview Prep Panel ─────────────────────────────────────────────────
 type PrepData = {
   technical: { q: string; hint: string }[];
@@ -499,6 +573,9 @@ function AppDetailModal({
 
           {/* Cover Letter */}
           <CoverLetterPanel applicationId={current.id} coverLetter={current.cover_letter} />
+
+          {/* Draft Email */}
+          <DraftEmailPanel applicationId={current.id} />
 
           {/* Interview Prep — show for screening/interview stage */}
           {(current.status === "screening" || current.status === "interview" || current.status === "applied") && (

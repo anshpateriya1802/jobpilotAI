@@ -258,6 +258,8 @@ export default function ProfilePage() {
   const linkedInDisconnect = useLinkedInDisconnect();
   const [liAtInput, setLiAtInput] = useState("");
   const [showLiAtInput, setShowLiAtInput] = useState(false);
+  const [noteTemplate, setNoteTemplate] = useState("");
+  const [cookieStatus, setCookieStatus] = useState<"unchecked" | "valid" | "expired" | "checking">("unchecked");
 
   useEffect(() => {
     if (searchParams.get("gmail") === "connected") {
@@ -305,6 +307,7 @@ export default function ProfilePage() {
         linkedin_url: user.linkedin_url ?? "",
         years_of_experience: user.years_of_experience?.toString() ?? "",
       });
+      setNoteTemplate((user as any).linkedin_note_template ?? "");
     }
   }, [user]);
 
@@ -703,30 +706,52 @@ export default function ProfilePage() {
               <div className="flex items-center gap-2">
                 {linkedInStatus?.session_connected ? (
                   <>
-                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                    <span className="text-sm text-emerald-400 font-medium">Session active (invite sending enabled)</span>
+                    <span className={`w-2 h-2 rounded-full ${cookieStatus === "expired" ? "bg-red-400" : cookieStatus === "valid" ? "bg-emerald-400" : "bg-emerald-400"}`} />
+                    <span className={`text-sm font-medium ${cookieStatus === "expired" ? "text-red-400" : "text-emerald-400"}`}>
+                      {cookieStatus === "expired" ? "Cookie expired — paste new li_at below" : "Session active"}
+                    </span>
                   </>
                 ) : (
                   <>
                     <span className="w-2 h-2 rounded-full bg-amber-400" />
-                    <span className="text-sm text-amber-400 font-medium">Session not set (invite sending disabled)</span>
+                    <span className="text-sm text-amber-400 font-medium">Session not set</span>
                   </>
                 )}
               </div>
-              {!linkedInStatus?.session_connected && (
+              <div className="flex items-center gap-2">
+                {linkedInStatus?.session_connected && (
+                  <button
+                    onClick={async () => {
+                      setCookieStatus("checking");
+                      try {
+                        const { data } = await api.get("/linkedin/test-cookie");
+                        setCookieStatus(data.valid ? "valid" : "expired");
+                        if (data.valid) toast.success("Cookie valid");
+                        else toast.error("Cookie expired — paste a fresh li_at");
+                      } catch {
+                        setCookieStatus("expired");
+                        toast.error("Cookie check failed");
+                      }
+                    }}
+                    disabled={cookieStatus === "checking"}
+                    className="text-xs px-2.5 py-1 rounded-lg bg-white/5 border border-white/[0.07] text-white/40 hover:text-white/70 hover:bg-white/10 transition-all disabled:opacity-50"
+                  >
+                    {cookieStatus === "checking" ? "Checking…" : "Test cookie"}
+                  </button>
+                )}
                 <button
                   onClick={() => setShowLiAtInput(v => !v)}
                   className="text-xs text-white/40 hover:text-white/60 transition-colors"
                 >
-                  {showLiAtInput ? "Cancel" : "Add cookie →"}
+                  {showLiAtInput ? "Cancel" : linkedInStatus?.session_connected ? "Update →" : "Add cookie →"}
                 </button>
-              )}
+              </div>
             </div>
 
-            {showLiAtInput && !linkedInStatus?.session_connected && (
+            {showLiAtInput && (
               <div className="space-y-2">
                 <p className="text-xs text-white/30 leading-relaxed">
-                  Open LinkedIn in browser → DevTools (F12) → Application → Cookies → <code className="bg-white/5 px-1 rounded text-white/50">linkedin.com</code> → copy value of <code className="bg-white/5 px-1 rounded text-white/50">li_at</code>
+                  Open LinkedIn in browser → F12 → Application tab → Cookies → <code className="bg-white/5 px-1 rounded text-white/50">linkedin.com</code> → copy value of <code className="bg-white/5 px-1 rounded text-white/50">li_at</code>
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -741,18 +766,19 @@ export default function ProfilePage() {
                       if (!liAtInput.trim()) return;
                       try {
                         await linkedInSaveSession.mutateAsync(liAtInput.trim());
-                        toast.success("LinkedIn session connected — invite sending enabled");
+                        toast.success("LinkedIn session saved");
                         setLiAtInput("");
                         setShowLiAtInput(false);
+                        setCookieStatus("unchecked");
                         fetchMe();
                       } catch (err: any) {
-                        toast.error(err?.response?.data?.detail ?? "Invalid cookie");
+                        toast.error(err?.response?.data?.detail ?? "Failed to save cookie");
                       }
                     }}
                     disabled={linkedInSaveSession.isPending || !liAtInput.trim()}
                     className="text-xs px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium transition-all disabled:opacity-50"
                   >
-                    {linkedInSaveSession.isPending ? "Validating…" : "Save"}
+                    {linkedInSaveSession.isPending ? "Saving…" : "Save"}
                   </button>
                 </div>
               </div>
@@ -763,6 +789,7 @@ export default function ProfilePage() {
                 onClick={async () => {
                   await linkedInDisconnect.mutateAsync();
                   toast.success("LinkedIn disconnected");
+                  setCookieStatus("unchecked");
                   fetchMe();
                 }}
                 disabled={linkedInDisconnect.isPending}
@@ -776,6 +803,43 @@ export default function ProfilePage() {
           <p className="text-xs text-white/20">
             The <code className="text-white/30">li_at</code> cookie is your browser session — never shared. Used locally to send connection requests via automated browser.
           </p>
+
+          {/* Connection note template */}
+          <div className="mt-5 pt-5 border-t border-white/[0.05]">
+            <div className="flex items-center justify-between mb-2">
+              <div>
+                <p className="text-sm font-medium text-white/70">Connection note template</p>
+                <p className="text-xs text-white/30 mt-0.5">
+                  Sent with every connection request. Variables: <code className="text-violet-400/60">{"{name}"}</code> <code className="text-violet-400/60">{"{company}"}</code> <code className="text-violet-400/60">{"{role}"}</code> <code className="text-violet-400/60">{"{sender}"}</code>
+                </p>
+              </div>
+              <span className={`text-[10px] font-mono ${noteTemplate.length > 300 ? "text-red-400" : "text-white/20"}`}>
+                {noteTemplate.length}/300
+              </span>
+            </div>
+            <textarea
+              rows={4}
+              maxLength={300}
+              className="w-full bg-white/[0.03] border border-white/[0.07] rounded-xl px-3 py-2.5 text-sm text-white/70 placeholder-white/20 focus:outline-none focus:border-violet-500/40 resize-none"
+              placeholder={`Hi {name}! I'm {sender}. I'm exploring {role} opportunities at {company} and would love to connect. Would you be open to referring me? Thanks!`}
+              value={noteTemplate}
+              onChange={(e) => setNoteTemplate(e.target.value)}
+            />
+            <button
+              onClick={async () => {
+                try {
+                  await api.patch("/auth/profile", { linkedin_note_template: noteTemplate || null });
+                  await fetchMe();
+                  toast.success("Note template saved");
+                } catch {
+                  toast.error("Failed to save template");
+                }
+              }}
+              className="mt-2 px-4 py-1.5 rounded-lg bg-violet-600/70 hover:bg-violet-600 text-white text-xs font-semibold transition-colors"
+            >
+              Save template
+            </button>
+          </div>
         </div>
       </Panel>
 

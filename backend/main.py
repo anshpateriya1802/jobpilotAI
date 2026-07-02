@@ -51,6 +51,11 @@ async def jobpilot_exception_handler(request: Request, exc: JobPilotError):
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    from fastapi import HTTPException as FastAPIHTTPException
+    # Let FastAPI/Starlette handle its own HTTP exceptions normally
+    if isinstance(exc, FastAPIHTTPException):
+        from fastapi.exception_handlers import http_exception_handler
+        return await http_exception_handler(request, exc)
     logger.exception("Unhandled exception occurred", error=str(exc))
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

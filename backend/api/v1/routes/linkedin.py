@@ -108,17 +108,34 @@ async def save_session_cookie(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Validate li_at cookie then store it. User gets cookie from browser DevTools."""
-    from backend.services.linkedin_automation import validate_cookie
-    loop = asyncio.get_event_loop()
-    valid = await loop.run_in_executor(_executor, validate_cookie, payload.li_at)
-    if not valid:
-        raise HTTPException(status_code=400, detail="li_at cookie invalid or expired — copy a fresh one from browser DevTools")
+    """Store li_at cookie. LinkedIn anti-bot blocks headless validation, so we save
+    directly and let the first people-search confirm validity."""
+    if not payload.li_at.strip():
+        raise HTTPException(status_code=400, detail="li_at cookie cannot be empty")
 
     user_repo = UserRepository(db)
     user = await user_repo.get(current_user.id)
-    await user_repo.update(user, {"linkedin_li_at": payload.li_at})
+    await user_repo.update(user, {"linkedin_li_at": payload.li_at.strip()})
     return {"saved": True}
+
+
+# ── Cookie test ──────────────────────────────────────────────────────────────
+
+@router.get("/test-cookie")
+async def test_cookie(current_user: User = Depends(get_current_user)) -> dict:
+    """Fast requests-based cookie validity check — no browser needed."""
+    li_at = getattr(current_user, "linkedin_li_at", None)
+    if not li_at:
+        raise HTTPException(status_code=400, detail="No li_at cookie saved")
+
+    def _check(cookie: str) -> dict:
+        from backend.services.linkedin_automation import validate_cookie
+        valid = validate_cookie(cookie)
+        return {"valid": valid, "message": "Cookie valid" if valid else "Cookie expired — re-copy li_at from LinkedIn browser DevTools"}
+
+    loop = asyncio.get_running_loop()
+    result = await loop.run_in_executor(_executor, _check, li_at)
+    return result
 
 
 # ── People search ─────────────────────────────────────────────────────────────
@@ -134,7 +151,7 @@ async def search_people(
         raise HTTPException(status_code=400, detail="LinkedIn session not connected — add li_at cookie first")
 
     from backend.services.linkedin_automation import search_people as _search
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     people = await loop.run_in_executor(_executor, _search, li_at, company, keywords)
     return {"people": people, "total": len(people)}
 
@@ -183,7 +200,7 @@ async def send_invite(
         raise HTTPException(status_code=400, detail=f"Message too long ({len(req.message)} chars). LinkedIn limit = 300 chars.")
 
     from backend.services.linkedin_automation import send_connection_request
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(
         _executor,
         send_connection_request,

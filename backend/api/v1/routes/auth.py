@@ -141,7 +141,7 @@ async def add_custom_site(
     if domain not in _KNOWN:
         async def _probe():
             from backend.scraper.adaptive import probe_site_sync
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             with ThreadPoolExecutor(max_workers=1) as ex:
                 await loop.run_in_executor(ex, probe_site_sync, site.url)
         asyncio.create_task(_probe())
@@ -236,7 +236,7 @@ async def run_saved_search(
     from backend.repositories.job import JobRepository
     from backend.schemas.job import JobCreate
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     _exec = ThreadPoolExecutor(max_workers=2)
     job_list: list[JobCreate] = await loop.run_in_executor(
         _exec,

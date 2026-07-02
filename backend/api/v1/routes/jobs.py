@@ -86,7 +86,7 @@ async def scrape_jobs(
             pass
     all_custom = list(dict.fromkeys((req.custom_site_urls or []) + user_custom_urls))
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     job_list: list[JobCreate] = await loop.run_in_executor(
         _executor,
         lambda: scrape_sync(

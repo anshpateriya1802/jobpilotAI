@@ -30,6 +30,7 @@ export interface User {
   salary_expectation_max: number | null;
   preferred_work_mode: string | null;
   preferred_locations: string[];
+  linkedin_note_template: string | null;
 }
 
 export interface LinkedInPerson {
@@ -105,4 +106,30 @@ export interface TokenResponse {
   access_token: string;
   refresh_token: string;
   token_type: string;
+}
+
+export type ConnectionStatus = "not_sent" | "pending" | "connected" | "declined";
+
+export interface HRContact {
+  id: string;
+  user_id: string;
+  name: string;
+  title: string | null;
+  company: string;
+  company_linkedin_url: string | null;
+  profile_url: string | null;
+  email: string | null;
+  phone: string | null;
+  location: string | null;
+  about: string | null;
+  connection_status: ConnectionStatus;
+  invite_message: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HRContactListResponse {
+  items: HRContact[];
+  total: number;
 }

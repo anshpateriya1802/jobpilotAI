@@ -47,6 +47,7 @@ class UserProfileUpdate(BaseModel):
     salary_expectation_max: Optional[int] = None
     preferred_work_mode: Optional[str] = None   # remote|hybrid|onsite|any
     preferred_locations: Optional[str] = None   # JSON list of strings
+    linkedin_note_template: Optional[str] = None
 
 
 class UserResponse(UserBase):
@@ -69,6 +70,7 @@ class UserResponse(UserBase):
     linkedin_session_connected: bool = False
     linkedin_li_name: Optional[str] = None
     linkedin_li_headline: Optional[str] = None
+    linkedin_note_template: Optional[str] = None
     target_roles: List[str] = []
     salary_expectation_min: Optional[int] = None
     salary_expectation_max: Optional[int] = None

@@ -2,7 +2,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Enum, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.models.base import AuditMixin, Base, UUIDMixin, VersionMixin
 
@@ -59,3 +59,6 @@ class User(UUIDMixin, AuditMixin, VersionMixin, Base):
     linkedin_li_at: Mapped[str] = mapped_column(Text, nullable=True)   # session cookie for Playwright
     linkedin_li_name: Mapped[str] = mapped_column(String(255), nullable=True)  # display name from OAuth
     linkedin_li_headline: Mapped[str] = mapped_column(String(500), nullable=True)  # headline from OAuth
+    linkedin_note_template: Mapped[str] = mapped_column(Text, nullable=True)  # personalized connection note
+
+    hr_contacts = relationship("HRContact", back_populates="user", lazy="noload", cascade="all, delete-orphan")
