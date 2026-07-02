@@ -910,6 +910,8 @@ export default function JobsPage() {
   const [savedApps, setSavedApps] = useState<Record<string, string>>({});
   const [resultFilter, setResultFilter] = useState("");
   const [sortBy, setSortBy] = useState<"default" | "salary_asc" | "salary_desc" | "company">("default");
+  const [salaryMinFilter, setSalaryMinFilter] = useState(0);
+  const [onlyWithSalary, setOnlyWithSalary] = useState(false);
   const [resultsWanted, setResultsWanted] = useState(20);
   const allPlatformKeys = PLATFORMS.map((p) => p.key);
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([...allPlatformKeys]);
@@ -982,6 +984,12 @@ export default function JobsPage() {
           j.description?.toLowerCase().includes(needle) ||
           j.skills_required?.some((s) => s.toLowerCase().includes(needle))
       );
+    }
+    if (onlyWithSalary) {
+      items = items.filter((j) => j.salary_min != null || j.salary_max != null);
+    }
+    if (salaryMinFilter > 0) {
+      items = items.filter((j) => (j.salary_min ?? j.salary_max ?? 0) >= salaryMinFilter);
     }
     if (sortBy === "salary_desc") {
       items = [...items].sort((a, b) => (b.salary_max ?? b.salary_min ?? 0) - (a.salary_max ?? a.salary_min ?? 0));
@@ -1354,6 +1362,27 @@ export default function JobsPage() {
             <option value="salary_asc">Salary: Low → High</option>
             <option value="company">Company A–Z</option>
           </select>
+          {/* Salary filters */}
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              placeholder="Min salary"
+              value={salaryMinFilter || ""}
+              onChange={(e) => setSalaryMinFilter(e.target.value ? parseInt(e.target.value) : 0)}
+              className="h-8 px-2 w-24 rounded-xl bg-white/5 border border-white/10 text-white/40 text-xs focus:outline-none focus:border-emerald-500/40 transition-all placeholder-white/20"
+            />
+            <button
+              onClick={() => setOnlyWithSalary((v) => !v)}
+              className={`h-8 px-2.5 rounded-xl border text-xs transition-all ${
+                onlyWithSalary
+                  ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                  : "bg-white/5 border-white/10 text-white/30 hover:text-white/50"
+              }`}
+              title="Show only jobs with salary info"
+            >
+              $ only
+            </button>
+          </div>
           <span className="text-xs text-white/20 shrink-0">
             {resultFilter ? `${displayedJobs.length} of ${data.total}` : data.total} job{data.total !== 1 ? "s" : ""}
             {activeSearch && activeCompany ? ` — "${activeSearch}" at ${activeCompany}` : activeCompany ? ` at ${activeCompany}` : activeSearch ? ` for "${activeSearch}"` : ""}
