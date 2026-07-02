@@ -42,6 +42,11 @@ class UserProfileUpdate(BaseModel):
     linkedin_url: Optional[str] = None
     resume_url: Optional[str] = None
     years_of_experience: Optional[int] = None
+    target_roles: Optional[str] = None          # JSON list of strings
+    salary_expectation_min: Optional[int] = None
+    salary_expectation_max: Optional[int] = None
+    preferred_work_mode: Optional[str] = None   # remote|hybrid|onsite|any
+    preferred_locations: Optional[str] = None   # JSON list of strings
 
 
 class UserResponse(UserBase):
@@ -64,8 +69,25 @@ class UserResponse(UserBase):
     linkedin_session_connected: bool = False
     linkedin_li_name: Optional[str] = None
     linkedin_li_headline: Optional[str] = None
+    target_roles: List[str] = []
+    salary_expectation_min: Optional[int] = None
+    salary_expectation_max: Optional[int] = None
+    preferred_work_mode: Optional[str] = None
+    preferred_locations: List[str] = []
 
     model_config = {"from_attributes": True}
+
+    @field_validator("target_roles", "preferred_locations", mode="before")
+    @classmethod
+    def parse_json_list(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except Exception:
+                return []
+        return v
 
     @field_validator("custom_job_sites", mode="before")
     @classmethod

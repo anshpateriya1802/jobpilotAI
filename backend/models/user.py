@@ -40,6 +40,13 @@ class User(UUIDMixin, AuditMixin, VersionMixin, Base):
     # JSON array of {id, label, query, company_name, location, sites, created_at} — saved searches
     saved_searches: Mapped[str] = mapped_column(Text, nullable=True)
 
+    # Job search preferences
+    target_roles: Mapped[str] = mapped_column(Text, nullable=True)
+    salary_expectation_min: Mapped[int] = mapped_column(nullable=True)
+    salary_expectation_max: Mapped[int] = mapped_column(nullable=True)
+    preferred_work_mode: Mapped[str] = mapped_column(String(20), nullable=True)
+    preferred_locations: Mapped[str] = mapped_column(Text, nullable=True)
+
     # Gmail OAuth tokens
     gmail_access_token: Mapped[str] = mapped_column(Text, nullable=True)
     gmail_refresh_token: Mapped[str] = mapped_column(Text, nullable=True)

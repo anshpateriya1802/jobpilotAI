@@ -25,6 +25,11 @@ export interface User {
   linkedin_session_connected: boolean;
   linkedin_li_name: string | null;
   linkedin_li_headline: string | null;
+  target_roles: string[];
+  salary_expectation_min: number | null;
+  salary_expectation_max: number | null;
+  preferred_work_mode: string | null;
+  preferred_locations: string[];
 }
 
 export interface LinkedInPerson {

@@ -104,6 +104,144 @@ function InputField({
   );
 }
 
+function JobPreferencesPanel() {
+  const { user, fetchMe } = useAuthStore();
+  const [roles, setRoles] = useState<string[]>([]);
+  const [roleInput, setRoleInput] = useState("");
+  const [locations, setLocations] = useState<string[]>([]);
+  const [locInput, setLocInput] = useState("");
+  const [workMode, setWorkMode] = useState("any");
+  const [salaryMin, setSalaryMin] = useState("");
+  const [salaryMax, setSalaryMax] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (user) {
+      setRoles(user.target_roles ?? []);
+      setLocations(user.preferred_locations ?? []);
+      setWorkMode(user.preferred_work_mode ?? "any");
+      setSalaryMin(user.salary_expectation_min?.toString() ?? "");
+      setSalaryMax(user.salary_expectation_max?.toString() ?? "");
+    }
+  }, [user]);
+
+  const addRole = () => {
+    const v = roleInput.trim();
+    if (v && !roles.includes(v)) { setRoles((r) => [...r, v]); setRoleInput(""); }
+  };
+  const addLoc = () => {
+    const v = locInput.trim();
+    if (v && !locations.includes(v)) { setLocations((l) => [...l, v]); setLocInput(""); }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.patch("/auth/profile", {
+        target_roles: JSON.stringify(roles),
+        preferred_locations: JSON.stringify(locations),
+        preferred_work_mode: workMode,
+        salary_expectation_min: salaryMin ? parseInt(salaryMin) : null,
+        salary_expectation_max: salaryMax ? parseInt(salaryMax) : null,
+      });
+      await fetchMe();
+      toast.success("Preferences saved");
+    } catch {
+      toast.error("Failed to save preferences");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Panel title="Job Preferences">
+      <div className="space-y-5">
+        {/* Target roles */}
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-white/50 uppercase tracking-wide">Target roles</label>
+          <div className="flex flex-wrap gap-1.5">
+            {roles.map((r) => (
+              <span key={r} className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-300/80 border border-indigo-500/15">
+                {r}
+                <button onClick={() => setRoles((arr) => arr.filter((x) => x !== r))} className="text-indigo-400/40 hover:text-red-400 ml-0.5">×</button>
+              </span>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={roleInput} onChange={(e) => setRoleInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addRole())}
+              placeholder="e.g. Software Engineer"
+              className="flex-1 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-white/80 text-xs placeholder-white/20 focus:outline-none focus:border-violet-500/40"
+            />
+            <button onClick={addRole} className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/40 text-xs transition-colors">Add</button>
+          </div>
+        </div>
+
+        {/* Preferred locations */}
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-white/50 uppercase tracking-wide">Preferred locations</label>
+          <div className="flex flex-wrap gap-1.5">
+            {locations.map((l) => (
+              <span key={l} className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300/80 border border-emerald-500/15">
+                {l}
+                <button onClick={() => setLocations((arr) => arr.filter((x) => x !== l))} className="text-emerald-400/40 hover:text-red-400 ml-0.5">×</button>
+              </span>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input
+              value={locInput} onChange={(e) => setLocInput(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addLoc())}
+              placeholder="e.g. San Francisco, Remote"
+              className="flex-1 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-white/80 text-xs placeholder-white/20 focus:outline-none focus:border-violet-500/40"
+            />
+            <button onClick={addLoc} className="px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-white/40 text-xs transition-colors">Add</button>
+          </div>
+        </div>
+
+        {/* Work mode + salary */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-white/50 uppercase tracking-wide">Work mode</label>
+            <select
+              value={workMode} onChange={(e) => setWorkMode(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-white/70 text-sm focus:outline-none focus:border-violet-500/40"
+            >
+              {["any", "remote", "hybrid", "onsite"].map((m) => (
+                <option key={m} value={m} className="bg-[#0a0915]">{m.charAt(0).toUpperCase() + m.slice(1)}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-white/50 uppercase tracking-wide">Salary min (USD/yr)</label>
+            <input
+              type="number" value={salaryMin} onChange={(e) => setSalaryMin(e.target.value)}
+              placeholder="e.g. 80000"
+              className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-white/80 text-sm placeholder-white/20 focus:outline-none focus:border-violet-500/40"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-white/50 uppercase tracking-wide">Salary max (USD/yr)</label>
+            <input
+              type="number" value={salaryMax} onChange={(e) => setSalaryMax(e.target.value)}
+              placeholder="e.g. 150000"
+              className="w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-white/80 text-sm placeholder-white/20 focus:outline-none focus:border-violet-500/40"
+            />
+          </div>
+        </div>
+
+        <button
+          onClick={handleSave} disabled={saving}
+          className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white font-semibold text-sm transition-all disabled:opacity-50"
+        >
+          {saving ? "Saving…" : "Save preferences"}
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
 export default function ProfilePage() {
   const { user, fetchMe } = useAuthStore();
   const searchParams = useSearchParams();
@@ -245,6 +383,9 @@ export default function ProfilePage() {
           </div>
         </form>
       </Panel>
+
+      {/* Job Preferences */}
+      <JobPreferencesPanel />
 
       {/* Resume */}
       <Panel title="Resume">
