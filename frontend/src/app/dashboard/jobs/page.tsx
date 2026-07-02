@@ -138,6 +138,47 @@ function MissingFieldsDialog({
 }
 
 // ── Job Detail Modal ──────────────────────────────────────────────────────
+// ── Similar Jobs Panel ────────────────────────────────────────────────────
+function SimilarJobsPanel({ jobId, onJobClick }: { jobId: string; onJobClick: () => void }) {
+  const { data, isLoading } = useQuery<{ items: Job[]; total: number }>({
+    queryKey: ["similar-jobs", jobId],
+    queryFn: () => api.get(`/jobs/${jobId}/similar?limit=4`).then((r) => r.data),
+    enabled: !!jobId,
+    staleTime: 60_000,
+  });
+
+  const similar = data?.items ?? [];
+  if (isLoading || similar.length === 0) return null;
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Similar Jobs in DB</p>
+      <div className="space-y-1.5">
+        {similar.map((j) => (
+          <a
+            key={j.id}
+            href={j.source_url || "#"}
+            target={j.source_url ? "_blank" : undefined}
+            rel="noopener noreferrer"
+            className="flex items-center gap-2 p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.05] hover:border-white/[0.10] hover:bg-white/[0.05] transition-all group"
+          >
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-violet-500/15 to-indigo-500/15 flex items-center justify-center text-white/30 text-xs font-bold shrink-0">
+              {(j.company?.[0] ?? "?").toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-white/70 truncate group-hover:text-white/90">{j.title}</p>
+              <p className="text-[10px] text-white/30 truncate">{j.company} {j.location && `· ${j.location}`}</p>
+            </div>
+            {j.salary_min && (
+              <span className="text-[10px] text-emerald-400/60 shrink-0">{j.salary_currency} {j.salary_min.toLocaleString()}+</span>
+            )}
+          </a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function JobDetailModal({
   job,
   open,
@@ -348,6 +389,9 @@ function JobDetailModal({
               </a>
             </div>
           )}
+
+          {/* Similar Jobs */}
+          <SimilarJobsPanel jobId={job.id} onJobClick={onClose} />
 
           {/* Gmail email threads */}
           {emailThreads.length > 0 && (

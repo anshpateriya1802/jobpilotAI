@@ -115,6 +115,43 @@ async def get_job(
     return JobResponse.model_validate(job)
 
 
+@router.get("/{job_id}/similar", response_model=JobListResponse)
+async def get_similar_jobs(
+    job_id: uuid.UUID,
+    limit: int = Query(default=5, le=10),
+    job_service: JobService = Depends(get_job_service),
+    db: AsyncSession = Depends(get_db),
+) -> JobListResponse:
+    """Return jobs similar to given job based on title + skills overlap."""
+    from backend.repositories.job import JobRepository as JR
+
+    target = await job_service.get(job_id)
+    target_title_words = set((target.title or "").lower().split())
+    target_skills = set(s.lower() for s in (target.skills_required or []))
+    target_company = (target.company or "").lower()
+
+    repo = JR(db)
+    candidates = await repo.list(limit=200, skip=0)
+
+    scored: list[tuple[float, object]] = []
+    for job in candidates:
+        if str(job.id) == str(job_id):
+            continue
+        if (job.company or "").lower() == target_company:
+            continue
+        title_words = set((job.title or "").lower().split())
+        skills = set(s.lower() for s in (job.skills_required or []))
+        title_overlap = len(title_words & target_title_words) / max(len(title_words | target_title_words), 1)
+        skill_overlap = len(skills & target_skills) / max(len(skills | target_skills), 1)
+        score = title_overlap * 0.6 + skill_overlap * 0.4
+        if score > 0:
+            scored.append((score, job))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top = [JobResponse.model_validate(j) for _, j in scored[:limit]]
+    return JobListResponse(items=top, total=len(top), skip=0, limit=limit)
+
+
 @router.post("", response_model=JobResponse, status_code=status.HTTP_201_CREATED)
 async def create_job(
     job_in: JobCreate,
