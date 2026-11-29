@@ -21,7 +21,7 @@ class CompletionRequest:
     messages: List[Message]
     model: Optional[str] = None
     temperature: float = 0.3
-    max_tokens: int = 4096
+    max_tokens: int = 8192
     extra: Dict[str, Any] = field(default_factory=dict)
 
 

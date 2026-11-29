@@ -35,6 +35,48 @@ def get_application_service(db: AsyncSession = Depends(get_db)) -> ApplicationSe
     return ApplicationService(ApplicationRepository(db), JobRepository(db))
 
 
+def _extract_json_object(text: str) -> dict:
+    """Best-effort parse of a JSON object from LLM output.
+
+    Language models frequently wrap JSON in markdown code fences or surround it
+    with prose, and a response can be cut short if it hits the output token
+    limit. Strip fences and extract the outermost {...} before parsing so a
+    well-formed object is not rejected just because of wrapping.
+    """
+    if not text or not text.strip():
+        raise ValueError("Empty AI response: no JSON object returned.")
+
+    s = text.strip()
+
+    # Strip markdown code fences (```json ... ``` or ``` ... ```).
+    if s.startswith("```"):
+        first_newline = s.find("\n")
+        s = s[first_newline + 1:] if first_newline != -1 else s[3:]
+        stripped = s.rstrip()
+        if stripped.endswith("```"):
+            s = stripped[:-3]
+    s = s.strip()
+
+    try:
+        parsed = json.loads(s)
+    except json.JSONDecodeError:
+        parsed = None
+
+    if isinstance(parsed, dict):
+        return parsed
+
+    # Fall back to the outermost { ... } span (ignores leading/trailing prose).
+    start = s.find("{")
+    end = s.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        candidate = s[start:end + 1]
+        parsed = json.loads(candidate)  # raises JSONDecodeError if truly malformed
+        if isinstance(parsed, dict):
+            return parsed
+
+    raise ValueError("AI response did not contain a valid JSON object.")
+
+
 async def _compute_match_score_bg(application_id: uuid.UUID, resume_text: str, job_desc: str) -> None:
     """Background task: compute AI match score and persist to application."""
     try:
@@ -42,7 +84,6 @@ async def _compute_match_score_bg(application_id: uuid.UUID, resume_text: str, j
         from backend.ai.base import CompletionRequest
         from backend.db.session import AsyncSessionFactory
         from backend.repositories.application import ApplicationRepository as AR
-        import json as _json
 
         prompt = (
             "Score how well this resume matches this job on a scale 0.0–1.0.\n"
@@ -52,7 +93,7 @@ async def _compute_match_score_bg(application_id: uuid.UUID, resume_text: str, j
         provider = get_ai_provider()
         req = CompletionRequest(messages=[provider.user_message(prompt)])
         resp = await provider.complete(req)
-        result = _json.loads(resp.content)
+        result = _extract_json_object(resp.content)
         score = float(result.get("score", 0.0))
         async with AsyncSessionFactory() as session:
             async with session.begin():
@@ -322,15 +363,19 @@ async def tailor_resume(
             f"Company: {job.company or 'the company'}\n"
             f"Job description:\n{(job.description or '')[:2500]}\n\n"
             f"Current resume:\n{resume_text[:2500]}\n\n"
-            "Return JSON only:\n"
+            "Return JSON only (no markdown code fences, no extra commentary):\n"
             "{\"suggestions\": [{\"section\": str, \"issue\": str, \"action\": str, \"example\": str}], "
-            "\"keywords_missing\": [str], \"keywords_present\": [str], \"overall_fit\": str}"
+            "\"keywords_missing\": [str], \"keywords_present\": [str], \"overall_fit\": str}\n"
+            "Keep the output concise so it is never truncated: at most 6 suggestions, "
+            "short example strings, and at most 15 keywords per list."
         )
         provider = get_ai_provider()
-        req = CompletionRequest(messages=[provider.user_message(prompt)])
+        req = CompletionRequest(
+            messages=[provider.user_message(prompt)],
+            max_tokens=8192,
+        )
         resp = await provider.complete(req)
-        import json as _json
-        result = _json.loads(resp.content)
+        result = _extract_json_object(resp.content)
         return {"tailoring": result, "application_id": str(application_id)}
     except ValueError as e:
         raise HTTPException(status_code=503, detail=str(e))
