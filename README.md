@@ -71,3 +71,4 @@ We are building JobPilot AI incrementally:
 *Built with clean architecture, DDD, and SOLID principles.*
 
 <!-- this is a test line -->
+<!-- Copilot test: verifying that Copilot AI is functioning correctly (issue #7). No functional code changes made. -->
