@@ -71,3 +71,4 @@ We are building JobPilot AI incrementally:
 *Built with clean architecture, DDD, and SOLID principles.*
 
 <!-- this is a test line -->
+<!-- this is the final test -->
